@@ -109,6 +109,38 @@ def main() -> int:
         check("GET / -> 200", status == 200, f"(got {status})")
         check("GET / body has hello", b"hello" in body, f"(body={body[:80]!r})")
 
+        status, body, headers = get(port, "/swagger")
+        check("GET /swagger -> Swagger UI", status == 200 and b"swagger-ui-bundle.js" in body)
+        check(
+            "Swagger UI served as HTML",
+            "text/html" in hget(headers, "Content-Type"),
+            f"(ct={hget(headers, 'Content-Type')!r})",
+        )
+        check(
+            "Swagger UI uses local assets",
+            b"https://" not in body and b"/swagger-ui-bundle.js" in body,
+        )
+        for asset_path, content_type in (
+            ("/swagger-ui-bundle.js", "text/javascript"),
+            ("/swagger-ui-standalone-preset.js", "text/javascript"),
+            ("/swagger-ui.css", "text/css"),
+        ):
+            status, body, headers = get(port, asset_path)
+            check(f"GET {asset_path} -> 200", status == 200 and len(body) > 1000)
+            check(
+                f"{asset_path} content type",
+                content_type in hget(headers, "Content-Type"),
+            )
+        status, body, headers = get(port, "/docs.json")
+        check("GET /docs.json -> 200", status == 200)
+        spec = json.loads(body)
+        check("OpenAPI spec is served as JSON", spec.get("openapi") == "3.1.0")
+        check("OpenAPI spec includes example route", "/users/{id}" in spec.get("paths", {}))
+        check(
+            "OpenAPI response content type",
+            "application/json" in hget(headers, "Content-Type"),
+        )
+
         for method in ("GET", "POST"):
             status, body, _ = get(port, "/from-table", method=method)
             check(

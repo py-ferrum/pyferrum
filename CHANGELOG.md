@@ -4,6 +4,23 @@ Notable changes are recorded here. This project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and the
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
+## [1.2.0] - 2026-11-29
+
+### Added
+
+- `Ferrum.openapi_docs(...)` accepts an OpenAPI 3 YAML file and validates its
+  syntax and required `openapi` and `paths` fields during registration.
+- Swagger UI is bundled with the Rust extension and served at `/swagger`.
+- The parsed OpenAPI document is served as JSON at `/docs.json`, while the
+  example application loads `example-app/openapi.yaml`.
+- Route conflicts, unreadable files, invalid YAML, unsupported OpenAPI versions,
+  and missing `paths` objects are reported during setup.
+
+### Packaging
+
+- Python package, Rust workspace, core crate, and bundled SDK version set to
+  `1.2.0`.
+
 ## [1.1.1] - 2026-11-29
 
 ### Added

@@ -154,6 +154,12 @@ impl Router {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
+
+    pub(crate) fn has_route(&self, method: &Method, pattern: &str) -> bool {
+        self.routes
+            .get(method)
+            .is_some_and(|routes| routes.patterns.contains(pattern))
+    }
 }
 
 /// Result of [`Router::match_route`]: the matched handler plus extracted

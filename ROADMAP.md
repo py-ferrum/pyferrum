@@ -1,6 +1,7 @@
 # pyferrum roadmap
 
-pyferrum 1.1.1 refines the routing baseline with Rust-handled `HEAD` and
+pyferrum 1.2.0 adds locally bundled OpenAPI/Swagger UI documentation alongside
+the routing baseline refinements for Rust-handled `HEAD` and
 `OPTIONS` requests and TOML route entries that can register multiple methods.
 The project is
 intentionally narrower than full Python web frameworks. This roadmap tracks

@@ -12,6 +12,39 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 
+const SWAGGER_UI_HTML: &str = include_str!("swagger-ui/swagger_ui.html");
+const SWAGGER_UI_BUNDLE: &[u8] = include_bytes!("swagger-ui/swagger-ui-bundle.js");
+const SWAGGER_UI_CSS: &[u8] = include_bytes!("swagger-ui/swagger-ui.css");
+const SWAGGER_UI_PRESET: &[u8] = include_bytes!("swagger-ui/swagger-ui-standalone-preset.js");
+
+fn static_handler(body: Bytes, content_type: &'static str) -> Arc<dyn Handler> {
+    Arc::new(move |_request: EngineRequest| {
+        let response = EngineResponse::new(http::StatusCode::OK, body.clone(), content_type);
+        Box::pin(async move { Ok(response) }) as HandlerFuture
+    })
+}
+
+fn parse_openapi_yaml(yaml: &str) -> Result<Bytes, String> {
+    let document: serde_json::Value =
+        serde_yaml_ng::from_str(yaml).map_err(|error| format!("invalid OpenAPI YAML: {error}"))?;
+    if !document
+        .get("openapi")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|version| version.starts_with("3."))
+    {
+        return Err("OpenAPI YAML must declare an OpenAPI 3 version".to_string());
+    }
+    if !document
+        .get("paths")
+        .is_some_and(serde_json::Value::is_object)
+    {
+        return Err("OpenAPI YAML must contain a paths object".to_string());
+    }
+    serde_json::to_vec(&document)
+        .map(Bytes::from)
+        .map_err(|error| format!("cannot serialize OpenAPI document: {error}"))
+}
+
 // ===========================================================================
 // Ferrum — the main Python-facing app class
 // ===========================================================================
@@ -32,7 +65,7 @@ pub struct PyApp {
 #[pymethods]
 impl PyApp {
     #[new]
-    #[pyo3(signature = (server_name="pyferrum/1.1.1".to_string(), max_python_in_flight=100))]
+    #[pyo3(signature = (server_name="pyferrum/1.2.0".to_string(), max_python_in_flight=100))]
     fn new(py: Python<'_>, server_name: String, max_python_in_flight: usize) -> PyResult<Self> {
         if max_python_in_flight == 0 {
             return Err(PyValueError::new_err(
@@ -103,6 +136,51 @@ impl PyApp {
         self.router
             .add(method, path, native_handler)
             .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+
+    fn _register_openapi_docs(&mut self, spec_file: &str) -> PyResult<()> {
+        let yaml = std::fs::read_to_string(spec_file).map_err(|error| {
+            PyIOError::new_err(format!(
+                "cannot read OpenAPI YAML file {spec_file:?}: {error}"
+            ))
+        })?;
+        let spec = parse_openapi_yaml(&yaml).map_err(PyValueError::new_err)?;
+        let routes = [
+            ("/docs.json", spec, "application/json; charset=utf-8"),
+            (
+                "/swagger",
+                Bytes::from_static(SWAGGER_UI_HTML.as_bytes()),
+                "text/html; charset=utf-8",
+            ),
+            (
+                "/swagger-ui-bundle.js",
+                Bytes::from_static(SWAGGER_UI_BUNDLE),
+                "text/javascript; charset=utf-8",
+            ),
+            (
+                "/swagger-ui-standalone-preset.js",
+                Bytes::from_static(SWAGGER_UI_PRESET),
+                "text/javascript; charset=utf-8",
+            ),
+            (
+                "/swagger-ui.css",
+                Bytes::from_static(SWAGGER_UI_CSS),
+                "text/css; charset=utf-8",
+            ),
+        ];
+        if let Some((path, _, _)) = routes
+            .iter()
+            .find(|(path, _, _)| self.router.has_route(&Method::GET, path))
+        {
+            return Err(PyValueError::new_err(format!("route conflict: GET {path}")));
+        }
+
+        for (path, body, content_type) in routes {
+            self.router
+                .add(Method::GET, path, static_handler(body, content_type))
+                .map_err(|error| PyValueError::new_err(error.to_string()))?;
+        }
+        Ok(())
     }
 
     fn _register_redirect(&mut self, path: &str, location: &str, status_code: u16) -> PyResult<()> {
@@ -317,5 +395,43 @@ impl PyApp {
                 .await
                 .map_err(|e| PyIOError::new_err(e.to_string()))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_openapi_yaml;
+
+    #[test]
+    fn parses_openapi_yaml_into_json() {
+        let spec = parse_openapi_yaml(
+            r#"
+openapi: 3.1.0
+info:
+  title: Example
+  version: 1.0.0
+paths:
+  /health:
+    get:
+      responses:
+        "200":
+          description: Healthy
+"#,
+        )
+        .unwrap();
+        let parsed: serde_json::Value = serde_json::from_slice(&spec).unwrap();
+        assert_eq!(parsed["openapi"], "3.1.0");
+        assert_eq!(
+            parsed["paths"]["/health"]["get"]["responses"]["200"]["description"],
+            "Healthy"
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_or_incomplete_openapi_yaml() {
+        assert!(parse_openapi_yaml("openapi: [").is_err());
+        assert!(parse_openapi_yaml("paths: {}").is_err());
+        assert!(parse_openapi_yaml("openapi: 3.1.0").is_err());
+        assert!(parse_openapi_yaml("openapi: 2.0\npaths: {}").is_err());
     }
 }

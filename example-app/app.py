@@ -37,7 +37,7 @@ app = Ferrum(
 
 @app.get("/")
 def index(request: Request):
-    return {"hello": "world", "documentation": "/static"}
+    return {"hello": "world", "documentation": "/docs.json"}
 
 
 @app.get("/users/{id}")
@@ -159,7 +159,7 @@ def route_file_handler(request: Request):
 
 app.load_routes(str(HERE / "config.toml"), {"example": route_file_handler})
 app.static_file("/static", str(HERE / "index.html"), "text/html; charset=utf-8")
-app.redirect("/docs", "/static")
+app.openapi_docs(HERE / "openapi.yaml")
 
 native_library = os.environ.get("NATIVE_LIBRARY")
 if native_library:
