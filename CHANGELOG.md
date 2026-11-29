@@ -4,6 +4,32 @@ Notable changes are recorded here. This project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and the
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
+## [1.3.0] - 2026-11-30
+
+### Added
+
+- Added primitive authentication support through `pyferrum.auth`.
+- Added `ApiKeyAuth` with native Rust header validation, environment-based
+  secret configuration, public path patterns, constant-time secret comparison,
+  and UUID-backed identity data.
+- Added `BasicAuth` and `BearerAuth` with application-supplied synchronous or
+  asynchronous verifier callbacks.
+- Added authenticated `Identity` values on requests and consistent
+  `401 Unauthorized` responses with Basic/Bearer `WWW-Authenticate` challenges.
+
+### Changed
+
+- Authentication is opt-in; applications remain public when no authenticator
+  is configured.
+- API-key rejections occur in the Rust server before request-body collection,
+  while Basic and Bearer verification runs through request hooks.
+- Consolidated server dispatch dependencies into a shared server context.
+
+### Packaging
+
+- Python package, Rust workspace, core crate, and bundled SDK version set to
+  `1.3.0`.
+
 ## [1.2.0] - 2026-11-29
 
 ### Added

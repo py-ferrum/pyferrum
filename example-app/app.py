@@ -10,6 +10,7 @@ from pyferrum import (
     Ferrum,
     FileResponse,
     HtmlResponse,
+    Identity,
     JsonResponse,
     RedirectResponse,
     Request,
@@ -18,6 +19,7 @@ from pyferrum import (
     TextResponse,
     XmlResponse,
 )
+from pyferrum.auth import ApiKeyAuth
 
 HERE = Path(__file__).resolve().parent
 
@@ -34,10 +36,28 @@ app = Ferrum(
     max_python_in_flight=int(os.environ.get("MAX_PYTHON_IN_FLIGHT", "100")),
 )
 
+example_api_key = os.environ.get("EXAMPLE_API_KEY")
+example_identity_id = os.environ.get("EXAMPLE_IDENTITY_UUID")
+if bool(example_api_key) != bool(example_identity_id):
+    raise ValueError("EXAMPLE_API_KEY and EXAMPLE_IDENTITY_UUID must both be set")
+if example_api_key and example_identity_id:
+    app.use_auth(
+        ApiKeyAuth(
+            example_api_key,
+            identity=Identity(example_identity_id, {"role": "reader"}),
+            public_paths=["/", "/healthz", "/livez", "/readyz"],
+        )
+    )
+
 
 @app.get("/")
 def index(request: Request):
     return {"hello": "world", "documentation": "/docs.json"}
+
+
+@app.get("/whoami")
+def whoami(request: Request):
+    return {"identity": request.identity}
 
 
 @app.get("/users/{id}")

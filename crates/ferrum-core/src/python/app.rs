@@ -1,8 +1,10 @@
+use super::auth::PyIdentity;
 use super::handler::PyHandler;
+use super::hooks::PythonHooks;
 use super::runtime::{duration_from_seconds, init_tracing, PythonEventLoop};
 use crate::request::Request as EngineRequest;
 use crate::response::Response as EngineResponse;
-use crate::{Handler, HandlerFuture, Router, Server, ServerConfig};
+use crate::{ApiKeyAuth, Handler, HandlerFuture, Router, Server, ServerConfig};
 use bytes::Bytes;
 use http::Method;
 use pyo3::exceptions::{PyIOError, PyValueError};
@@ -113,12 +115,14 @@ pub struct PyApp {
     config: ServerConfig,
     python_slots: Arc<Semaphore>,
     python_loop: Arc<PythonEventLoop>,
+    request_hooks: Vec<Py<PyAny>>,
+    response_hooks: Vec<Py<PyAny>>,
 }
 
 #[pymethods]
 impl PyApp {
     #[new]
-    #[pyo3(signature = (server_name="pyferrum/1.2.0".to_string(), max_python_in_flight=100))]
+    #[pyo3(signature = (server_name="pyferrum/1.3.0".to_string(), max_python_in_flight=100))]
     fn new(py: Python<'_>, server_name: String, max_python_in_flight: usize) -> PyResult<Self> {
         if max_python_in_flight == 0 {
             return Err(PyValueError::new_err(
@@ -134,6 +138,8 @@ impl PyApp {
             },
             python_slots: Arc::new(Semaphore::new(max_python_in_flight)),
             python_loop: PythonEventLoop::for_process(py)?,
+            request_hooks: Vec::new(),
+            response_hooks: Vec::new(),
         })
     }
 
@@ -157,6 +163,49 @@ impl PyApp {
             .add(m, path, py_handler)
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         Ok(handler)
+    }
+
+    fn _register_on_request(&mut self, py: Python<'_>, handler: Py<PyAny>) -> PyResult<()> {
+        if !handler.bind(py).is_callable() {
+            return Err(PyValueError::new_err("on_request handler must be callable"));
+        }
+        self.request_hooks.push(handler);
+        Ok(())
+    }
+
+    fn _register_on_response(&mut self, py: Python<'_>, handler: Py<PyAny>) -> PyResult<()> {
+        if !handler.bind(py).is_callable() {
+            return Err(PyValueError::new_err(
+                "on_response handler must be callable",
+            ));
+        }
+        self.response_hooks.push(handler);
+        Ok(())
+    }
+
+    fn _configure_api_key_auth(
+        &mut self,
+        py: Python<'_>,
+        header: &str,
+        secret: &str,
+        identity: Py<PyIdentity>,
+        public_paths: Vec<String>,
+    ) -> PyResult<()> {
+        if self.config.api_key_auth.is_some() {
+            return Err(PyValueError::new_err(
+                "API-key authentication is already configured",
+            ));
+        }
+        let identity = identity.borrow(py).as_json();
+        self.config.api_key_auth = Some(
+            ApiKeyAuth::new(header, secret, identity, public_paths)
+                .map_err(PyValueError::new_err)?,
+        );
+        Ok(())
+    }
+
+    fn _set_dev_docs_paths(&mut self, paths: Vec<String>) {
+        self.config.dev_docs_paths = paths;
     }
 
     fn _load_native_routes(&mut self, library_path: &str) -> PyResult<()> {
@@ -191,7 +240,7 @@ impl PyApp {
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
-    fn _register_openapi_docs(&mut self, spec_file: &str) -> PyResult<()> {
+    fn _register_openapi_docs(&mut self, spec_file: &str) -> PyResult<Vec<String>> {
         let spec_path = Path::new(spec_file);
         let yaml = std::fs::read_to_string(spec_path).map_err(|error| {
             PyIOError::new_err(format!(
@@ -282,12 +331,13 @@ impl PyApp {
             return Err(PyValueError::new_err(format!("route conflict: GET {path}")));
         }
 
+        let paths = routes.iter().map(|(path, _, _)| path.to_string()).collect();
         for (path, body, content_type) in routes {
             self.router
                 .add(Method::GET, path, static_handler(body, content_type))
                 .map_err(|error| PyValueError::new_err(error.to_string()))?;
         }
-        Ok(())
+        Ok(paths)
     }
 
     fn _register_redirect(&mut self, path: &str, location: &str, status_code: u16) -> PyResult<()> {
@@ -495,7 +545,13 @@ impl PyApp {
         config.connection_timeout =
             duration_from_seconds(connection_timeout_seconds, "connection_timeout_seconds")?;
         let router = std::mem::take(&mut self.router);
-        let server = Server::new(router, config);
+        let hooks = Arc::new(PythonHooks::new(
+            std::mem::take(&mut self.request_hooks),
+            std::mem::take(&mut self.response_hooks),
+            Arc::clone(&self.python_slots),
+            Arc::clone(&self.python_loop),
+        ));
+        let server = Server::new(router, config).with_request_hooks(hooks);
         pyo3_async_runtimes::tokio::run(py, async move {
             server
                 .serve()

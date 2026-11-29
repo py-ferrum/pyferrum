@@ -1,6 +1,6 @@
 # pyferrum roadmap
 
-pyferrum 1.2.0 adds locally bundled OpenAPI/Swagger UI documentation alongside
+pyferrum 1.3.0 adds locally bundled OpenAPI/Swagger UI documentation alongside
 the routing baseline refinements for Rust-handled `HEAD` and
 `OPTIONS` requests and TOML route entries that can register multiple methods.
 The project is

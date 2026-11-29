@@ -11,17 +11,11 @@ are needed.
 From the repository root:
 
 ```sh
-cp example-app/.env.example example-app/.env
-set -a
-. example-app/.env
-set +a
 python example-app/app.py
 ```
 
 The application reads environment variables; it does **not** load `.env` on
-its own. Edit the copy before sourcing it, and only source trusted files.
-The example `.env` documents all options exposed by `Ferrum(...)` and
-`app.run(...)`, plus `RUST_LOG` and the optional plugin path. Boolean values
+its own. Boolean values
 must be `true`, `false`, `1`, or `0`. Empty TLS paths disable TLS; specify
 both PEM paths to enable it. Supply trusted proxy IPs as a comma-separated
 list, and configure only proxies under your control. Multiple workers require
@@ -79,7 +73,50 @@ Other Python routes include `/sync`, `/slow`, `/text`, `/headers`, and `/static`
 The plugin's health and readiness responses are static, not dependency checks.
 `/headers` echoes all request headers, including
 credentials: remove or restrict it before exposing this example to others.
-The example has no authentication or authorization and is not production-ready.
+Authentication is disabled by default; the example is not production-ready.
+
+## Optional API-key authentication and identity
+
+Set both variables before starting the application:
+
+```sh
+export EXAMPLE_API_KEY="replace-with-a-secret"
+export EXAMPLE_IDENTITY_UUID="123e4567-e89b-42d3-a456-426614174000"
+python example-app/app.py
+```
+
+Use your own secret and a stable UUID. Both variables are required when enabling
+authentication. The Rust API-key authenticator protects the routes, including
+`/whoami`, while `/`, `/healthz`, `/livez`, and `/readyz` remain public.
+
+```sh
+curl -i http://127.0.0.1:8080/whoami
+curl -H "X-API-Key: $EXAMPLE_API_KEY" http://127.0.0.1:8080/whoami
+```
+
+The first request receives `401`. The second returns the configured UUID in
+`identity.id` and the example `reader` role. With authentication disabled,
+`/whoami` returns `{"identity": null}`. The example does not enforce roles.
+If the optional native plugin is enabled, `/native-identity` also returns
+the identity received by a Rust route.
+Use HTTPS outside local testing. If using a browser, add `X-API-Key` to
+`CORS_ALLOWED_HEADERS`.
+
+To make the Swagger UI, its assets, and `/docs.json` public while developing,
+start the app with the CLI from `example-app/`:
+
+```sh
+cd example-app
+pyferrum run app:app --dev
+```
+
+In this mode, configured authentication still protects other routes. Request
+and response hooks are skipped for the public documentation requests. The CLI uses its own run options,
+not the example's `run()` environment settings. Do not use `--dev` in production.
+When API-key authentication is enabled, select **Authorize** in Swagger UI
+and enter the `EXAMPLE_API_KEY` value before trying protected routes. A `401`
+from `/whoami` without that key is expected; public documentation does not
+disable authentication for the routes it describes.
 
 ## Response helpers
 
@@ -148,6 +185,6 @@ adds `/healthz`, `/livez`, and `/readyz`. Native plugins
 execute trusted code in-process with the server's privileges; they are not
 sandboxed. See [the architecture guide](../ARCHITECTURE.md) for limitations.
 
-Run this example with `python example-app/app.py`, not the CLI: the CLI calls
-`app.run` itself and therefore does not apply the example's `run()` options
-from the environment.
+Run this example with `python example-app/app.py` to use the example's
+`run()` options from the environment. The CLI calls `app.run` itself and
+therefore does not apply those options.

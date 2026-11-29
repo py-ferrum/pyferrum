@@ -4,6 +4,7 @@
 //! uses JSON bytes rather than Rust types across the shared-library boundary.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::HashMap;
 
 #[derive(Serialize, Deserialize)]
@@ -17,6 +18,8 @@ pub struct Request {
     pub body: Vec<u8>,
     pub remote_addr: Option<String>,
     pub scheme: String,
+    #[serde(default)]
+    pub identity: Option<Value>,
 }
 
 #[derive(Serialize, Deserialize)]

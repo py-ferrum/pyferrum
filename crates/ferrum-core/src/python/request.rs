@@ -22,6 +22,7 @@ pub struct PyRequest {
     body: Vec<u8>,
     remote_addr: Option<String>,
     scheme: String,
+    identity: Option<JsonValue>,
 }
 
 #[pymethods]
@@ -71,6 +72,14 @@ impl PyRequest {
         &self.scheme
     }
 
+    #[getter]
+    fn identity(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        match &self.identity {
+            Some(identity) => json_value_to_py(py, identity),
+            None => Ok(py.None()),
+        }
+    }
+
     /// Decode the body as UTF-8 text.
     fn text(&self) -> PyResult<String> {
         String::from_utf8(self.body.clone())
@@ -87,7 +96,7 @@ impl PyRequest {
 
 impl PyRequest {
     /// Build a Python `Request` from the Rust engine request. Single allocation.
-    pub(super) fn from_engine(req: EngineRequest) -> Self {
+    pub(super) fn from_engine(req: EngineRequest) -> PyResult<Self> {
         let headers: HashMap<String, String> = req
             .headers
             .iter()
@@ -97,7 +106,7 @@ impl PyRequest {
                     .map(|s| (k.as_str().to_string(), s.to_string()))
             })
             .collect();
-        PyRequest {
+        Ok(PyRequest {
             method: req.method,
             path: req.path,
             query_string: req.query_string,
@@ -107,6 +116,7 @@ impl PyRequest {
             body: req.body.to_vec(),
             remote_addr: req.remote_addr.map(|a| a.to_string()),
             scheme: req.scheme,
-        }
+            identity: req.identity,
+        })
     }
 }

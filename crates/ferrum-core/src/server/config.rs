@@ -1,3 +1,4 @@
+use super::auth::ApiKeyAuth;
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -5,6 +6,10 @@ use std::time::Duration;
 /// Server configuration.
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
+    /// Optional API-key authentication configuration.
+    pub api_key_auth: Option<ApiKeyAuth>,
+    /// Registered documentation routes made public in development mode.
+    pub dev_docs_paths: Vec<String>,
     pub host: String,
     pub port: u16,
     /// Max request body size in bytes. Defaults to 10 MiB.
@@ -69,10 +74,12 @@ pub struct ServerConfig {
 impl Default for ServerConfig {
     fn default() -> Self {
         ServerConfig {
+            api_key_auth: None,
+            dev_docs_paths: Vec::new(),
             host: "127.0.0.1".to_string(),
             port: 8080,
             max_body_size: 10 * 1024 * 1024,
-            server_name: "pyferrum/1.2.0".to_string(),
+            server_name: "pyferrum/1.3.0".to_string(),
             request_logging: false,
             compression_enabled: true,
             compression_threshold: 1024,

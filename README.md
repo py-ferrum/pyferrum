@@ -193,7 +193,7 @@ results or universal recommendations.
 
 | Project | Main role | Application interface | Important distinction |
 | --- | --- | --- | --- |
-| **pyferrum** | Rust HTTP runtime with Python route handlers | pyferrum decorators and request/response types | Provides direct Rust/Python routes, locally bundled OpenAPI/Swagger docs, sync/async handlers, streaming/SSE responses, TLS, CORS, gzip, metrics, and workers. It does not host ASGI/WSGI apps or generate OpenAPI schemas or validate request models. |
+| **pyferrum** | Rust HTTP runtime with Python route handlers | pyferrum decorators and request/response types | Provides direct Rust/Python routes, optional API-key auth, Basic/Bearer verifier helpers, request/response hooks, locally bundled OpenAPI/Swagger docs, sync/async handlers, streaming/SSE responses, TLS, CORS, gzip, metrics, and workers. It does not host ASGI/WSGI apps or generate OpenAPI schemas or validate request models. |
 | **FastAPI** | Python ASGI web framework | ASGI, type hints, dependency injection | Provides an established validation and OpenAPI generation workflow and commonly runs behind Uvicorn or another ASGI server. |
 | **Flask** | Python WSGI web framework | WSGI and Flask extensions | Offers mature WSGI compatibility, templates, and a broad extension ecosystem. |
 | **Django** | Full-stack Python web framework | Django URLs, views, ORM, templates | Provides a broad batteries-included ecosystem and ASGI/WSGI deployment; OpenAPI and API validation are commonly supplied through integrations. |
@@ -209,11 +209,13 @@ claims in this README.
 
 ## Current limitations
 
-The 1.2.0 API release does not imply feature parity with larger frameworks.
+The 1.3.0 API release does not imply feature parity with larger frameworks.
 In particular, pyferrum does not currently include:
 
 - ASGI/WSGI hosting or compatibility adapters.
-- Built-in authentication/authorization or CSRF middleware, or an ORM.
+- Built-in user/password storage, token issuance, permission/role management,
+  CSRF protection, or an ORM. Basic and Bearer verification is delegated to
+  application callbacks.
 - OpenAPI schema generation or built-in schema-based request validation.
   The bundled Swagger UI serves an explicitly supplied OpenAPI 3 YAML file;
   it does not generate that document from Python routes.

@@ -4,6 +4,7 @@ paths:
       tags:
         - General
       summary: Get the welcome message
+      security: []
       responses:
         "200":
           description: Welcome message
@@ -16,3 +17,17 @@ paths:
                     type: string
                   documentation:
                     type: string
+  /whoami:
+    get:
+      tags:
+        - General
+      summary: Show the authenticated identity, if configured
+      description: >-
+        When API-key authentication is enabled, select Authorize and enter
+        EXAMPLE_API_KEY before sending this request. A missing or incorrect
+        key returns 401. Authentication is disabled by default.
+      responses:
+        "200":
+          description: The request identity, or null when authentication is disabled
+        "401":
+          description: Missing or invalid API key when authentication is enabled

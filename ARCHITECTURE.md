@@ -1,6 +1,6 @@
 # pyferrum architecture
 
-This document describes the **implemented 1.2.0 design**. Planned work is
+This document describes the **implemented 1.3.0 design**. Planned work is
 tracked separately in [ROADMAP.md](ROADMAP.md); a proposal is not a feature
 commitment.
 
@@ -69,14 +69,17 @@ example-app/                       runnable app, including native routes
    origin. Browser `OPTIONS` preflight requests are checked against configured
    methods and headers (including `Authorization` by default) and are
    short-circuited before routing.
-5. The fixed-window per-IP limiter runs if enabled. A `/metrics` request is
-   served by Rust when metrics are enabled.
+5. The fixed-window per-IP limiter runs if enabled. Opt-in native API-key
+   authentication rejects invalid credentials before the request body is read.
 6. The process-level in-flight request cap is acquired. The body is then
    buffered under the 10 MiB default and body-read deadline. Oversized bodies
    receive `413`; body-read failures receive `400`; body timeouts receive
    `504`.
-7. The router matches method and path, extracts path parameters, and returns
-   `404` or `405` for unmatched requests.
+7. Registered Python request hooks run in order, including Basic and Bearer
+   verification when configured. They can attach a identity or return a
+   response. The `/metrics` endpoint is served by Rust after these hooks.
+   The router then matches method and path and extracts path parameters, or
+   returns `404` or `405`.
 8. A Rust handler responds in the engine, or the Python adapter invokes the
    Python callable. Synchronous callables run on Tokio's blocking pool.
    Asynchronous callables are submitted to a persistent asyncio loop running
@@ -85,7 +88,9 @@ example-app/                       runnable app, including native routes
    values use the engine's serde-based conversion; supported values include
    dictionaries, lists, tuples, strings, bytes, `Response`, and
    `StreamingResponse`.
-10. The engine adds response headers such as `X-Request-ID`, the configured
+10. Python response hooks can adjust status and headers for responses produced
+    after the request hooks. Early server rejections bypass Python hooks.
+    The engine adds response headers such as `X-Request-ID`, the configured
    `Server` value, and the default security headers. Eligible buffered
    responses may be gzipped. Hyper writes the result to the connection.
 
@@ -111,12 +116,13 @@ app or per worker thread.
 
 Two independent limits bound work:
 
-- `Ferrum(max_python_in_flight=100)` limits concurrent Python handler work per
+- `Ferrum(max_python_in_flight=100)` limits concurrent Python handler and hook work per
   application instance. Saturated Python dispatch receives `503`.
 - `app.run(max_in_flight_requests=1000)` limits process-level in-flight HTTP
   requests. Set it to `0` to disable this cap.
 
-`request_timeout_seconds` bounds handler response time. A timeout returns
+`request_timeout_seconds` bounds each request-hook, handler, and response-hook
+phase separately. A timeout returns
 `504`; it is not a general-purpose way to forcibly stop synchronous Python
 code. Request bodies, connections, TLS handshakes, and shutdown have separate
 deadlines.

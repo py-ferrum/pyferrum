@@ -4,6 +4,7 @@
 //! handler. Designed so the Python bridge can construct Python objects from
 //! it in a single FFI call — no per-header Python crossings.
 
+use crate::json::JsonValue;
 use bytes::Bytes;
 use http::HeaderMap;
 use std::collections::HashMap;
@@ -23,6 +24,8 @@ pub struct Request {
     pub body: Bytes,
     pub remote_addr: Option<std::net::SocketAddr>,
     pub scheme: String,
+    /// Authenticated identity data supplied by the configured authenticator.
+    pub identity: Option<JsonValue>,
 }
 
 impl Request {
