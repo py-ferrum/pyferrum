@@ -72,9 +72,7 @@ def main() -> int:
                 raise AssertionError("Rust redirect response was incorrect")
 
         for method, expected_status in (("HEAD", 200), ("OPTIONS", 204)):
-            request = urllib.request.Request(
-                f"http://127.0.0.1:{port}/python", method=method
-            )
+            request = urllib.request.Request(f"http://127.0.0.1:{port}/python", method=method)
             with urllib.request.urlopen(request, timeout=3) as response:
                 if response.status != expected_status:
                     raise AssertionError(f"{method} returned {response.status}")

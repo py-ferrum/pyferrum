@@ -287,7 +287,9 @@ class Ferrum(_Ferrum):
         ```
     """
 
-    def __init__(self, server_name: str = "pyferrum/1.1.1", max_python_in_flight: int = 100) -> None:
+    def __init__(
+        self, server_name: str = "pyferrum/1.1.1", max_python_in_flight: int = 100
+    ) -> None:
         del server_name, max_python_in_flight
         if getattr(_native_extension, "__pyferrum_native_routes__", False):
             self._load_native_routes(str(_native_extension.__file__))
@@ -336,16 +338,16 @@ class Ferrum(_Ferrum):
             runtime = route.get("runtime", "python")
             if isinstance(methods, str):
                 methods = [methods]
-            elif not isinstance(methods, list) or not methods or not all(
-                isinstance(method, str) for method in methods
+            elif (
+                not isinstance(methods, list)
+                or not methods
+                or not all(isinstance(method, str) for method in methods)
             ):
                 raise ValueError(
                     f"route {index} requires a string or non-empty array of string methods"
                 )
             if not all(isinstance(value, str) for value in (path, handler, runtime)):
-                raise ValueError(
-                    f"route {index} requires string path, handler, and runtime"
-                )
+                raise ValueError(f"route {index} requires string path, handler, and runtime")
             if runtime == "rust":
                 raise ValueError(
                     f"route {index}: Rust routes must be defined with export_routes!, not TOML"
