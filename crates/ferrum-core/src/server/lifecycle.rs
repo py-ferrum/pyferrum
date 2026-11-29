@@ -2,6 +2,7 @@ use super::config::ServerConfig;
 use super::dispatch;
 use super::hooks::{NoopRequestHooks, RequestHooks};
 use super::metrics::{RateLimiter, ServerMetrics};
+use super::ServerContext;
 use crate::router::Router;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use std::fs::File;
@@ -82,6 +83,14 @@ impl Server {
         let hooks = self.hooks.clone();
         let tls_acceptor = tls_acceptor.map(Arc::new);
         let mut connections = JoinSet::new();
+        let context = ServerContext {
+            router,
+            config: config.clone(),
+            rate_limiter,
+            request_slots,
+            metrics,
+            hooks,
+        };
 
         loop {
             tokio::select! {
@@ -93,12 +102,8 @@ impl Server {
                             continue;
                         }
                     };
-                    let router = router.clone();
-                    let config = config.clone();
-                    let rate_limiter = rate_limiter.clone();
-                    let request_slots = request_slots.clone();
-                    let metrics = metrics.clone();
-                    let hooks = hooks.clone();
+                    let context = context.clone();
+                    let config = context.config.clone();
                     let tls_acceptor = tls_acceptor.clone();
                     connections.spawn(async move {
                         let result = if let Some(acceptor) = tls_acceptor {
@@ -106,13 +111,8 @@ impl Server {
                                 Ok(Ok(stream)) => {
                                     serve_io(
                                         TokioIo::new(stream),
-                                        router,
-                                        config,
+                                        context,
                                         remote,
-                                        rate_limiter,
-                                        request_slots,
-                                        metrics,
-                                        hooks,
                                     )
                                     .await
                                 }
@@ -128,13 +128,8 @@ impl Server {
                         } else {
                             serve_io(
                                 TokioIo::new(stream),
-                                router,
-                                config,
+                                context,
                                 remote,
-                                rate_limiter,
-                                request_slots,
-                                metrics,
-                                hooks,
                             )
                             .await
                         };
@@ -226,41 +221,20 @@ fn load_tls_acceptor(config: &ServerConfig) -> std::io::Result<Option<TlsAccepto
 
 async fn serve_io<I>(
     io: I,
-    router: Arc<Router>,
-    config: Arc<ServerConfig>,
+    context: ServerContext,
     remote: SocketAddr,
-    rate_limiter: Arc<RateLimiter>,
-    request_slots: Option<Arc<Semaphore>>,
-    metrics: Arc<ServerMetrics>,
-    hooks: Arc<dyn RequestHooks>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
 where
     I: hyper::rt::Read + hyper::rt::Write + Unpin + Send + 'static,
 {
+    let config = context.config.clone();
     let deadline = config.connection_timeout;
     let builder = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new());
     let connection = builder.serve_connection(
         io,
         hyper::service::service_fn(move |req| {
-            let router = router.clone();
-            let config = config.clone();
-            let rate_limiter = rate_limiter.clone();
-            let request_slots = request_slots.clone();
-            let metrics = metrics.clone();
-            let hooks = hooks.clone();
-            async move {
-                dispatch::dispatch(
-                    req,
-                    router,
-                    config,
-                    remote,
-                    rate_limiter,
-                    request_slots,
-                    metrics,
-                    hooks,
-                )
-                .await
-            }
+            let context = context.clone();
+            async move { dispatch::dispatch(req, context, remote).await }
         }),
     );
     match timeout(deadline, connection).await {

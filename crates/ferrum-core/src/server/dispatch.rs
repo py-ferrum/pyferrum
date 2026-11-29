@@ -1,10 +1,10 @@
 use super::auth::ApiKeyDecision;
 use super::config::ServerConfig;
 use super::hooks::{NoopRequestHooks, RequestHookOutcome, RequestHooks};
-use super::metrics::{next_request_id, RateLimiter, ServerMetrics};
+use super::metrics::next_request_id;
+use super::ServerContext;
 use crate::request::Request;
 use crate::response::Response;
-use crate::router::Router;
 use bytes::Bytes;
 use flate2::{write::GzEncoder, Compression};
 use http::{HeaderMap, Method, Request as HttpRequest, Response as HttpResponse, StatusCode};
@@ -16,7 +16,6 @@ use std::io::Write;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use tokio::sync::Semaphore;
 use tokio::time::timeout;
 use tracing::{error, warn, Level};
 
@@ -32,14 +31,10 @@ fn access_log_level(status: StatusCode) -> Level {
 
 pub(super) async fn dispatch(
     req: HttpRequest<Incoming>,
-    router: Arc<Router>,
-    config: Arc<ServerConfig>,
+    context: ServerContext,
     remote: SocketAddr,
-    rate_limiter: Arc<RateLimiter>,
-    request_slots: Option<Arc<Semaphore>>,
-    metrics: Arc<ServerMetrics>,
-    hooks: Arc<dyn RequestHooks>,
 ) -> Result<HttpResponse<crate::response::ResponseBody>, Infallible> {
+    let config = context.config.clone();
     let access = config
         .request_logging
         .then(|| (req.method().clone(), req.uri().path().to_string()));
@@ -48,17 +43,7 @@ pub(super) async fn dispatch(
         .get(http::header::ORIGIN)
         .and_then(|value| value.to_str().ok())
         .map(str::to_string);
-    let response = dispatch_inner(
-        req,
-        router,
-        config.clone(),
-        remote,
-        rate_limiter,
-        request_slots,
-        metrics,
-        hooks,
-    )
-    .await?;
+    let response = dispatch_inner(req, context, remote).await?;
     let mut response = response;
     apply_cors(&config, cors_origin.as_deref(), &mut response);
     if let Some((method, path)) = access {
@@ -92,14 +77,15 @@ pub(super) async fn dispatch(
 
 async fn dispatch_inner(
     req: HttpRequest<Incoming>,
-    router: Arc<Router>,
-    config: Arc<ServerConfig>,
+    context: ServerContext,
     remote: SocketAddr,
-    rate_limiter: Arc<RateLimiter>,
-    request_slots: Option<Arc<Semaphore>>,
-    metrics: Arc<ServerMetrics>,
-    hooks: Arc<dyn RequestHooks>,
 ) -> Result<HttpResponse<crate::response::ResponseBody>, Infallible> {
+    let router = context.router.clone();
+    let config = context.config.clone();
+    let rate_limiter = context.rate_limiter.clone();
+    let request_slots = context.request_slots.clone();
+    let metrics = context.metrics.clone();
+    let hooks = context.hooks.clone();
     let method = req.method().clone();
     let path = req.uri().path().to_string();
     let dev_docs = (method == Method::GET || method == Method::HEAD)
