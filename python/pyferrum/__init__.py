@@ -257,7 +257,7 @@ class Ferrum(_Ferrum):
 
     Args:
         server_name: Value of the HTTP Server header. An empty string disables it.
-            Defaults to ``"pyferrum/1.1"``.
+            Defaults to ``"pyferrum/1.1.1"``.
         max_python_in_flight: Maximum concurrent Python handler invocations
             per application instance. Must be positive; excess requests receive
             HTTP 503. Defaults to 100.
@@ -287,7 +287,9 @@ class Ferrum(_Ferrum):
         ```
     """
 
-    def __init__(self, server_name: str = "pyferrum/1.1", max_python_in_flight: int = 100) -> None:
+    def __init__(
+        self, server_name: str = "pyferrum/1.1.1", max_python_in_flight: int = 100
+    ) -> None:
         del server_name, max_python_in_flight
         if getattr(_native_extension, "__pyferrum_native_routes__", False):
             self._load_native_routes(str(_native_extension.__file__))
@@ -300,8 +302,9 @@ class Ferrum(_Ferrum):
         """Register routes from a TOML file and return the number loaded.
 
         ``route_file`` should contain a ``[[py.routes]]`` array whose entries
-        have string ``method``, ``path`` and ``handler`` fields. ``runtime``
-        defaults to ``"python"``. Python handler names must be supplied in
+        have a string or non-empty array of strings for ``method``, plus
+        string ``path`` and ``handler`` fields. ``runtime`` defaults to
+        ``"python"``. Python handler names must be supplied in
         ``python_handlers``. Legacy top-level ``[[routes]]`` files are also
         accepted. Rust routes cannot be defined in TOML; define them in Rust
         with the ``export_routes!`` macro.
@@ -325,17 +328,26 @@ class Ferrum(_Ferrum):
         if not isinstance(routes, list):
             raise ValueError("route file must contain a [[py.routes]] array")
 
+        loaded = 0
         for index, route in enumerate(routes):
             if not isinstance(route, dict):
                 raise ValueError(f"route {index} must be a table")
-            method = route.get("method")
+            methods = route.get("method")
             path = route.get("path")
             handler = route.get("handler")
             runtime = route.get("runtime", "python")
-            if not all(isinstance(value, str) for value in (method, path, handler, runtime)):
+            if isinstance(methods, str):
+                methods = [methods]
+            elif (
+                not isinstance(methods, list)
+                or not methods
+                or not all(isinstance(method, str) for method in methods)
+            ):
                 raise ValueError(
-                    f"route {index} requires string method, path, handler, and runtime"
+                    f"route {index} requires a string or non-empty array of string methods"
                 )
+            if not all(isinstance(value, str) for value in (path, handler, runtime)):
+                raise ValueError(f"route {index} requires string path, handler, and runtime")
             if runtime == "rust":
                 raise ValueError(
                     f"route {index}: Rust routes must be defined with export_routes!, not TOML"
@@ -345,8 +357,13 @@ class Ferrum(_Ferrum):
             callable_ = (python_handlers or {}).get(handler)
             if callable_ is None:
                 raise ValueError(f"route {index} handler {handler!r} was not explicitly supplied")
-            self._register(method.upper(), path, callable_)
-        return len(routes)
+            normalized_methods = [method.upper() for method in methods]
+            if len(set(normalized_methods)) != len(normalized_methods):
+                raise ValueError(f"route {index} contains duplicate methods")
+            for method in normalized_methods:
+                self._register(method, path, callable_)
+                loaded += 1
+        return loaded
 
     def static_file(
         self,

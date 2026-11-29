@@ -1,6 +1,6 @@
 # pyferrum architecture
 
-This document describes the **implemented 1.1.0 design**. Planned work is
+This document describes the **implemented 1.1.1 design**. Planned work is
 tracked separately in [ROADMAP.md](ROADMAP.md); a proposal is not a feature
 commitment.
 

@@ -53,6 +53,20 @@ runtime = "python"
         route_file.write_text(
             """
 [[py.routes]]
+method = ["GET", "POST"]
+path = "/configured-multiple"
+handler = "configured"
+runtime = "python"
+""".strip()
+        )
+        app = Ferrum()
+        count = app.load_routes(str(route_file), {"configured": configured})
+        if count != 2 or app.route_count() != 2:
+            raise AssertionError("TOML Python route methods were not all registered")
+
+        route_file.write_text(
+            """
+[[py.routes]]
 method = "GET"
 path = "/configured-rust"
 handler = "custom"
@@ -82,7 +96,7 @@ handler = "configured"
         count = app.load_routes(str(route_file), {"configured": configured})
         if count != 1 or app.route_count() != 1:
             raise AssertionError("legacy top-level TOML route was not registered")
-        print("PASS — TOML accepts Python handlers and rejects Rust routes")
+        print("PASS — TOML accepts multiple Python methods and rejects Rust routes")
         return 0
     finally:
         route_file.unlink(missing_ok=True)

@@ -4,6 +4,30 @@ Notable changes are recorded here. This project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and the
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
+## [1.1.1] - 2026-11-29
+
+### Added
+
+- Rust now handles `HEAD` and `OPTIONS` directly without invoking registered
+  Python handlers.
+- `HEAD` returns an empty `200 OK` for routes registered for `GET` or `HEAD`.
+- `OPTIONS` returns `204 No Content` with an `Allow` header describing the
+  methods registered for the matching path.
+- TOML route tables accept a string or a non-empty array of strings in
+  `method`; array entries register the same Python handler for each method.
+
+### Changed
+
+- Updated the default HTTP `Server` header and package/Rust workspace release
+  metadata to identify pyferrum 1.1.1.
+- Updated the API and architecture documentation for the 1.1.1 routing
+  behavior.
+
+### Packaging
+
+- Python package, Rust workspace, core crate, and bundled SDK version set to
+  `1.1.1`.
+
 ## [1.1.0] - 2026-11-28
 
 ### Added

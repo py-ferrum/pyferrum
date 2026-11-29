@@ -32,7 +32,7 @@ pub struct PyApp {
 #[pymethods]
 impl PyApp {
     #[new]
-    #[pyo3(signature = (server_name="pyferrum/1.1".to_string(), max_python_in_flight=100))]
+    #[pyo3(signature = (server_name="pyferrum/1.1.1".to_string(), max_python_in_flight=100))]
     fn new(py: Python<'_>, server_name: String, max_python_in_flight: usize) -> PyResult<Self> {
         if max_python_in_flight == 0 {
             return Err(PyValueError::new_err(
