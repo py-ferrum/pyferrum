@@ -7,7 +7,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.1.1"
+version = "1.2.0"
 edition = "2021"
 license = "MIT"
 authors = ["pyferrum contributors"]
@@ -30,6 +30,7 @@ matchit = "0.8"
 # Serialization
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+serde_yaml_rust2 = { package = "serde-yaml-rust2", version = "0.5" }
 # Logging
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }

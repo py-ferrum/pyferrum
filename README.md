@@ -9,10 +9,11 @@
 application behavior in Python; pyferrum uses Tokio and Hyper for its server,
 router, and selected request/response fast paths.
 
-Version **1.1.1** refines Rust routing with Rust-handled `HEAD` and `OPTIONS`
-requests and TOML routes that can list multiple HTTP methods. pyferrum is not an
-ASGI/WSGI server and is not a drop-in replacement for FastAPI, Flask, or Django.
-See the comparison and current limitations below before choosing it.
+Version **1.2.0** adds locally bundled OpenAPI/Swagger UI documentation while
+preserving Rust routing with `HEAD`, `OPTIONS`, and multi-method TOML routes.
+pyferrum is not an ASGI/WSGI server and is not a drop-in replacement for
+FastAPI, Flask, or Django. See the comparison and current limitations below
+before choosing it.
 
 ## Install
 
@@ -165,6 +166,8 @@ for the supported options.
 - TOML route tables for explicitly supplied Python handlers.
 - Rust routes defined with `export_routes!`, plus static-file and redirect
   helpers.
+- Locally bundled Swagger UI at `/swagger` for an OpenAPI 3 YAML file configured
+  with `app.openapi_docs(...)`; the docs UI needs no internet connection.
 - Optional Rust native route plugins. Plugins run synchronously in-process,
   are not sandboxed, and must be trusted.
 - A `pyferrum` command-line runner and optional worker subprocesses on
@@ -196,7 +199,7 @@ claims in this README.
 
 ## Current limitations
 
-The 1.1.1 API release does not imply feature parity with larger frameworks.
+The 1.2.0 API release does not imply feature parity with larger frameworks.
 In particular, pyferrum does not currently include:
 
 - ASGI/WSGI hosting or compatibility adapters.

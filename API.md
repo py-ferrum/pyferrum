@@ -1,6 +1,6 @@
 # pyferrum API reference
 
-This document describes the public Python API in pyferrum 1.1.1. It covers
+This document describes the public Python API in pyferrum 1.2.0. It covers
 application setup, route registration, requests and responses, server options,
 and the command-line runner. For architecture and execution order, see
 [ARCHITECTURE.md](ARCHITECTURE.md). For a runnable app, see
@@ -14,7 +14,7 @@ and the command-line runner. For architecture and execution order, see
 from pyferrum import Ferrum
 
 app = Ferrum(
-    server_name: str = "pyferrum/1.1.1",
+    server_name: str = "pyferrum/1.2.0",
     max_python_in_flight: int = 100,
 )
 ```
@@ -97,6 +97,29 @@ Registers a Rust-served route. The file is read into memory immediately when
 the route is registered; later changes to the file are not reflected. File
 read failures raise `OSError`; invalid methods, paths, or content types raise
 `ValueError`. This is not a streaming or range-request file server.
+
+### `openapi_docs(spec_file)`
+
+Reads an OpenAPI 3 YAML file and checks its syntax and required top-level
+fields when called, then registers
+Swagger UI at `/swagger` and the parsed JSON document at `/docs.json`:
+
+```python
+app.openapi_docs("openapi.yaml")
+```
+
+The root YAML may list route fragments with `x-route-doc-files`, an array of
+YAML paths relative to the root file. Each fragment contains a `paths` object;
+optional `components` entries are merged as well. Duplicate paths or component
+names are rejected. The extension is removed from the served OpenAPI document.
+
+The root and fragment files are read once during application setup, so edits
+require an application restart. The Swagger UI HTML, JavaScript, and CSS are
+bundled into the Rust extension and served locally; rendering the docs does
+not require internet access. Swagger UI's Apache 2.0 license and notice are
+included with the Python package. Invalid YAML, invalid fragments, or a
+document without an OpenAPI 3 version and `paths` object raise `ValueError`;
+file read failures raise `OSError`.
 
 ### `redirect(path, location, status_code=302)`
 

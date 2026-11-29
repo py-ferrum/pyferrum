@@ -257,7 +257,7 @@ class Ferrum(_Ferrum):
 
     Args:
         server_name: Value of the HTTP Server header. An empty string disables it.
-            Defaults to ``"pyferrum/1.1.1"``.
+            Defaults to ``"pyferrum/1.2.0"``.
         max_python_in_flight: Maximum concurrent Python handler invocations
             per application instance. Must be positive; excess requests receive
             HTTP 503. Defaults to 100.
@@ -288,7 +288,7 @@ class Ferrum(_Ferrum):
     """
 
     def __init__(
-        self, server_name: str = "pyferrum/1.1.1", max_python_in_flight: int = 100
+        self, server_name: str = "pyferrum/1.2.0", max_python_in_flight: int = 100
     ) -> None:
         del server_name, max_python_in_flight
         if getattr(_native_extension, "__pyferrum_native_routes__", False):
@@ -386,6 +386,21 @@ class Ferrum(_Ferrum):
             ValueError: The route, method or content type is invalid.
         """
         self._register_static_file(method.upper(), path, file_path, content_type)
+
+    def openapi_docs(self, spec_file: str | Path) -> None:
+        """Serve Swagger UI at ``/swagger`` using an OpenAPI 3 YAML file.
+
+        The file is parsed and its OpenAPI 3 version and ``paths`` object are
+        checked immediately. Later file changes are not reflected until the
+        application is restarted. The YAML is served as JSON at
+        ``/docs.json``.
+
+        Raises:
+            OSError: The YAML file cannot be read.
+            ValueError: The YAML is invalid or does not contain an OpenAPI 3
+                document with a ``paths`` object, or either docs route conflicts.
+        """
+        self._register_openapi_docs(str(spec_file))
 
     def redirect(self, path: str, location: str, status_code: int = 302) -> None:
         """Register a Rust-only GET redirect.

@@ -35,6 +35,14 @@ includes `Authorization`, so browser requests can send bearer or other
 authorization schemes. CORS controls only browser access; application handlers
 must still implement authentication and authorization.
 
+The app loads its OpenAPI document from `openapi.yaml` at startup, which
+assembles route fragments listed under `x-route-doc-files` in the
+`openapi-fragments/` directory. Browse `/swagger` for Swagger UI or fetch the
+merged JSON specification from `/docs.json`. The root and fragment files are
+read once when `app.openapi_docs(...)` is called; restart the app after editing
+them. The UI assets are served locally by Rust, so opening the docs does not
+require internet access.
+
 `/healthz`, `/livez`, and `/readyz` are provided by the optional Rust plugin.
 They return 404 with the standard Python-only invocation until you build the
 custom extension or load the shared library described below.
@@ -63,6 +71,7 @@ curl --compressed http://127.0.0.1:8080/large
 curl http://127.0.0.1:8080/healthz
 curl http://127.0.0.1:8080/from-table
 curl -i http://127.0.0.1:8080/docs
+curl http://127.0.0.1:8080/docs.json
 curl http://127.0.0.1:8080/metrics
 ```
 

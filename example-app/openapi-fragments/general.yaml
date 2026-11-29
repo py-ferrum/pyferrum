@@ -1,0 +1,18 @@
+paths:
+  /:
+    get:
+      tags:
+        - General
+      summary: Get the welcome message
+      responses:
+        "200":
+          description: Welcome message
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  hello:
+                    type: string
+                  documentation:
+                    type: string
