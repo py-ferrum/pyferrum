@@ -25,8 +25,8 @@ fn static_handler(body: Bytes, content_type: &'static str) -> Arc<dyn Handler> {
 }
 
 fn parse_openapi_yaml(yaml: &str) -> Result<serde_json::Value, String> {
-    let document: serde_json::Value =
-        serde_yaml_ng::from_str(yaml).map_err(|error| format!("invalid OpenAPI YAML: {error}"))?;
+    let document: serde_json::Value = serde_yaml_rust2::from_str(yaml)
+        .map_err(|error| format!("invalid OpenAPI YAML: {error}"))?;
     if !document
         .get("openapi")
         .and_then(serde_json::Value::as_str)
@@ -234,7 +234,7 @@ impl PyApp {
                 ))
             })?;
             let fragment: serde_json::Value =
-                serde_yaml_ng::from_str(&fragment_yaml).map_err(|error| {
+                serde_yaml_rust2::from_str(&fragment_yaml).map_err(|error| {
                     PyValueError::new_err(format!(
                         "invalid OpenAPI route fragment {:?}: {error}",
                         fragment_path
@@ -538,7 +538,7 @@ paths:
         let mut document =
             parse_openapi_yaml("openapi: 3.1.0\ninfo: {title: Example, version: 1}\npaths: {}\n")
                 .unwrap();
-        let fragment: serde_json::Value = serde_yaml_ng::from_str(
+        let fragment: serde_json::Value = serde_yaml_rust2::from_str(
             r#"
 paths:
   /health:
@@ -571,11 +571,12 @@ components:
         let mut document =
             parse_openapi_yaml("openapi: 3.1.0\ninfo: {title: Example, version: 1}\npaths: {}\n")
                 .unwrap();
-        let missing_paths: serde_json::Value = serde_yaml_ng::from_str("components: {}").unwrap();
+        let missing_paths: serde_json::Value =
+            serde_yaml_rust2::from_str("components: {}").unwrap();
         assert!(merge_openapi_fragment(&mut document, missing_paths).is_err());
 
         let duplicate_path: serde_json::Value =
-            serde_yaml_ng::from_str("paths:\n  /health: {}\n").unwrap();
+            serde_yaml_rust2::from_str("paths:\n  /health: {}\n").unwrap();
         merge_openapi_fragment(&mut document, duplicate_path.clone()).unwrap();
         assert!(merge_openapi_fragment(&mut document, duplicate_path).is_err());
     }

@@ -19,6 +19,11 @@ Notable changes are recorded here. This project follows
 - Route conflicts, unreadable files, invalid YAML, unsupported OpenAPI versions,
   and missing `paths` objects are reported during setup.
 
+### Changed
+
+- Replaced the unmaintained `unsafe-libyaml` YAML backend with
+  `serde-yaml-rust2`, a safe pure-Rust parser.
+
 ### Packaging
 
 - Python package, Rust workspace, core crate, and bundled SDK version set to
