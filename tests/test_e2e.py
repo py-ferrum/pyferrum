@@ -109,6 +109,14 @@ def main() -> int:
         check("GET / -> 200", status == 200, f"(got {status})")
         check("GET / body has hello", b"hello" in body, f"(body={body[:80]!r})")
 
+        for method in ("GET", "POST"):
+            status, body, _ = get(port, "/from-table", method=method)
+            check(
+                f"{method} /from-table -> 200",
+                status == 200 and b"Python handler registered from TOML" in body,
+                f"(status={status}, body={body!r})",
+            )
+
         # Health routes are provided by the optional native plugin.
         status, body, _ = get(port, "/healthz")
         check("GET /healthz without native plugin -> 404", status == 404)

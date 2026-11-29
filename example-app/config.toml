@@ -2,7 +2,7 @@
 manifest = "native/Cargo.toml"
 
 [[py.routes]]
-method = "GET"
+method = ["GET", "POST"]
 path = "/from-table"
 handler = "example"
 runtime = "python"

@@ -284,6 +284,12 @@ async fn dispatch_inner(
                 metrics.requests_in_flight.load(Ordering::Relaxed),
             );
             Response::text(body).with_header("cache-control", "no-store")
+        } else if method == Method::HEAD {
+            Response::new(StatusCode::OK, Bytes::new(), "text/plain; charset=utf-8")
+                .with_header("cache-control", "no-store")
+        } else if method == Method::OPTIONS {
+            Response::new(StatusCode::NO_CONTENT, Bytes::new(), "text/plain")
+                .with_header("allow", "GET, HEAD, OPTIONS")
         } else {
             Response::method_not_allowed()
         };
@@ -347,6 +353,50 @@ async fn dispatch_inner(
     };
 
     let query_params = Request::parse_query(&query_string);
+
+    if method == Method::OPTIONS {
+        let Some(allowed_methods) = router.allowed_methods(&path) else {
+            return Ok(render(
+                Response::not_found(),
+                &config,
+                &request_id,
+                accepts_gzip,
+            ));
+        };
+        let allow = allowed_methods
+            .iter()
+            .map(Method::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let response = Response::new(StatusCode::NO_CONTENT, Bytes::new(), "text/plain")
+            .with_header("allow", &allow);
+        return Ok(render(response, &config, &request_id, accepts_gzip));
+    }
+
+    if method == Method::HEAD {
+        let Some(allowed_methods) = router.allowed_methods(&path) else {
+            return Ok(render(
+                Response::not_found(),
+                &config,
+                &request_id,
+                accepts_gzip,
+            ));
+        };
+        if !allowed_methods.contains(&Method::GET) && !allowed_methods.contains(&Method::HEAD) {
+            return Ok(render(
+                Response::method_not_allowed(),
+                &config,
+                &request_id,
+                accepts_gzip,
+            ));
+        }
+        return Ok(render(
+            Response::new(StatusCode::OK, Bytes::new(), "application/octet-stream"),
+            &config,
+            &request_id,
+            accepts_gzip,
+        ));
+    }
 
     // Match route.
     let (handler, path_params) = match router.match_route(&method, &path) {

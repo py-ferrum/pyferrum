@@ -36,12 +36,19 @@ def main() -> int:
     port = pick_port()
     asset = ROOT / "tests" / "_asset.txt"
     app_file = ROOT / "tests" / "_rust_routes_app.py"
+    handler_calls = ROOT / "tests" / "_rust_routes_handler_calls.txt"
     asset.write_text("served-by-rust\n")
+    handler_calls.unlink(missing_ok=True)
     app_file.write_text(
         "from pyferrum import Ferrum\n"
         "app = Ferrum()\n"
         f"app.static_file('/asset', {str(asset)!r}, 'text/plain')\n"
         "app.redirect('/old', '/asset', 307)\n"
+        "@app.get('/python')\n"
+        "def python_handler():\n"
+        f"    with open({str(handler_calls)!r}, 'a') as calls:\n"
+        "        calls.write('called\\n')\n"
+        "    return 'python-handler'\n"
         f"app.run(host='127.0.0.1', port={port})\n"
     )
     python_path = os.pathsep.join(
@@ -63,7 +70,28 @@ def main() -> int:
         with opener.open(request, timeout=3) as response:
             if response.status != 307 or response.headers["Location"] != "/asset":
                 raise AssertionError("Rust redirect response was incorrect")
-        print("PASS — Rust-only static and redirect routes")
+
+        for method, expected_status in (("HEAD", 200), ("OPTIONS", 204)):
+            request = urllib.request.Request(
+                f"http://127.0.0.1:{port}/python", method=method
+            )
+            with urllib.request.urlopen(request, timeout=3) as response:
+                if response.status != expected_status:
+                    raise AssertionError(f"{method} returned {response.status}")
+                if method == "HEAD" and response.read():
+                    raise AssertionError("HEAD unexpectedly returned a response body")
+                if method == "OPTIONS" and "GET" not in response.headers.get("Allow", ""):
+                    raise AssertionError("OPTIONS did not report the route's allowed methods")
+            if handler_calls.exists():
+                raise AssertionError(f"{method} unexpectedly invoked the Python handler")
+
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/python", timeout=3) as response:
+            if response.read() != b"python-handler":
+                raise AssertionError("Python route did not execute for GET")
+        if not handler_calls.exists():
+            raise AssertionError("GET did not invoke the Python handler")
+
+        print("PASS — Rust-only routes and HEAD/OPTIONS dispatch")
         return 0
     except urllib.error.HTTPError as error:
         if error.code == 307 and error.headers.get("Location") == "/asset":
@@ -79,6 +107,7 @@ def main() -> int:
                 proc.kill()
         app_file.unlink(missing_ok=True)
         asset.unlink(missing_ok=True)
+        handler_calls.unlink(missing_ok=True)
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):

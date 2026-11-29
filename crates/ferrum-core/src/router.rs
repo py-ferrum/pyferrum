@@ -126,6 +126,26 @@ impl Router {
         }
     }
 
+    /// Methods registered for a path, including implicit HEAD and OPTIONS support.
+    pub fn allowed_methods(&self, path: &str) -> Option<Vec<Method>> {
+        let mut methods: Vec<Method> = self
+            .routes
+            .iter()
+            .filter_map(|(method, routes)| routes.inner.at(path).ok().map(|_| method.clone()))
+            .collect();
+        if methods.is_empty() {
+            return None;
+        }
+        if methods.contains(&Method::GET) && !methods.contains(&Method::HEAD) {
+            methods.push(Method::HEAD);
+        }
+        if !methods.contains(&Method::OPTIONS) {
+            methods.push(Method::OPTIONS);
+        }
+        methods.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+        Some(methods)
+    }
+
     /// Number of registered routes across all methods.
     pub fn len(&self) -> usize {
         self.routes.values().map(|r| r.patterns.len()).sum()
@@ -200,6 +220,18 @@ mod tests {
             Err(RouterError::NotFound) => (),
             other => panic!("expected 404, got {}", other.map(|_| "Ok").unwrap_err()),
         }
+    }
+
+    #[test]
+    fn reports_allowed_methods_for_matching_path() {
+        let mut r = Router::new();
+        r.add(Method::GET, "/users/{id}", dummy_handler()).unwrap();
+        r.add(Method::POST, "/users/{id}", dummy_handler()).unwrap();
+
+        let methods = r.allowed_methods("/users/42").unwrap();
+        let methods: Vec<_> = methods.iter().map(Method::as_str).collect();
+        assert_eq!(methods, ["GET", "HEAD", "OPTIONS", "POST"]);
+        assert!(r.allowed_methods("/missing").is_none());
     }
 
     #[test]

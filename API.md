@@ -49,6 +49,11 @@ The HTTP method and route pattern together identify a route. A path that has
 routes registered for other methods returns `405 Method Not Allowed`; a path
 that does not match any route returns `404 Not Found`.
 
+`HEAD` and `OPTIONS` are handled by Rust without invoking registered Python
+handlers. `HEAD` returns an empty `200 OK` for paths with a `GET` or `HEAD`
+route. `OPTIONS` returns `204 No Content` with an `Allow` header listing the
+methods registered for that path; `GET` also implies `HEAD`.
+
 ### `route_count()`
 
 Returns the number of registered routes. Once `run()` has started, routes have
@@ -57,14 +62,16 @@ application's remaining route table.
 
 ### `load_routes(route_file, python_handlers=None)`
 
-Loads a TOML file containing a `[[py.routes]]` array and returns its entry
-count. Each table requires string `method`, `path`, and `handler` values.
-`runtime` defaults to `"python"`; `"rust"` is not supported. Legacy files
-with top-level `[[routes]]` are also accepted.
+Loads a TOML file containing a `[[py.routes]]` array and returns the number of
+registered method/path pairs. Each table requires `method` as a string or a
+non-empty array of strings, plus string `path` and `handler` values. All
+listed methods use the same handler. `runtime` defaults to
+`"python"`; `"rust"` is not supported. Legacy files with top-level
+`[[routes]]` are also accepted.
 
 ```toml
 [[py.routes]]
-method = "GET"
+method = ["GET", "POST"]
 path = "/hello"
 handler = "hello"
 ```
