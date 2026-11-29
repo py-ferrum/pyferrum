@@ -56,6 +56,7 @@ impl Plugin {
             body: request.body.to_vec(),
             remote_addr: request.remote_addr.map(|addr| addr.to_string()),
             scheme: request.scheme,
+            identity: request.identity,
         };
         let input = serde_json::to_vec(&native_request)?;
         let output = unsafe { (self.handle)(index, input.as_ptr(), input.len()) };

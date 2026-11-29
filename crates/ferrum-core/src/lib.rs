@@ -17,7 +17,10 @@ pub use native_abi::{
 pub use request::Request as EngineRequest;
 pub use response::Response as EngineResponse;
 pub use router::{MatchResult, Router, RouterError};
-pub use server::{Server, ServerConfig};
+pub use server::{
+    ApiKeyAuth, HookError, HookFuture, NoopRequestHooks, RequestHookOutcome, RequestHooks, Server,
+    ServerConfig,
+};
 
 use pyo3::prelude::*;
 use pyo3::types::PyModule;

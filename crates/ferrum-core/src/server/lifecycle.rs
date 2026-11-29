@@ -1,5 +1,6 @@
 use super::config::ServerConfig;
 use super::dispatch;
+use super::hooks::{NoopRequestHooks, RequestHooks};
 use super::metrics::{RateLimiter, ServerMetrics};
 use crate::router::Router;
 use hyper_util::rt::{TokioExecutor, TokioIo};
@@ -25,6 +26,7 @@ pub struct Server {
     rate_limiter: Arc<RateLimiter>,
     request_slots: Option<Arc<Semaphore>>,
     metrics: Arc<ServerMetrics>,
+    hooks: Arc<dyn RequestHooks>,
 }
 
 impl Server {
@@ -40,7 +42,13 @@ impl Server {
             rate_limiter: Arc::new(RateLimiter::default()),
             request_slots,
             metrics: Arc::new(ServerMetrics::default()),
+            hooks: Arc::new(NoopRequestHooks),
         }
+    }
+
+    pub fn with_request_hooks(mut self, hooks: Arc<dyn RequestHooks>) -> Self {
+        self.hooks = hooks;
+        self
     }
 
     /// Run on a fresh current-thread tokio runtime. Blocks the calling thread
@@ -71,6 +79,7 @@ impl Server {
         let rate_limiter = self.rate_limiter.clone();
         let request_slots = self.request_slots.clone();
         let metrics = self.metrics.clone();
+        let hooks = self.hooks.clone();
         let tls_acceptor = tls_acceptor.map(Arc::new);
         let mut connections = JoinSet::new();
 
@@ -89,6 +98,7 @@ impl Server {
                     let rate_limiter = rate_limiter.clone();
                     let request_slots = request_slots.clone();
                     let metrics = metrics.clone();
+                    let hooks = hooks.clone();
                     let tls_acceptor = tls_acceptor.clone();
                     connections.spawn(async move {
                         let result = if let Some(acceptor) = tls_acceptor {
@@ -102,6 +112,7 @@ impl Server {
                                         rate_limiter,
                                         request_slots,
                                         metrics,
+                                        hooks,
                                     )
                                     .await
                                 }
@@ -123,6 +134,7 @@ impl Server {
                                 rate_limiter,
                                 request_slots,
                                 metrics,
+                                hooks,
                             )
                             .await
                         };
@@ -220,6 +232,7 @@ async fn serve_io<I>(
     rate_limiter: Arc<RateLimiter>,
     request_slots: Option<Arc<Semaphore>>,
     metrics: Arc<ServerMetrics>,
+    hooks: Arc<dyn RequestHooks>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
 where
     I: hyper::rt::Read + hyper::rt::Write + Unpin + Send + 'static,
@@ -234,6 +247,7 @@ where
             let rate_limiter = rate_limiter.clone();
             let request_slots = request_slots.clone();
             let metrics = metrics.clone();
+            let hooks = hooks.clone();
             async move {
                 dispatch::dispatch(
                     req,
@@ -243,6 +257,7 @@ where
                     rate_limiter,
                     request_slots,
                     metrics,
+                    hooks,
                 )
                 .await
             }

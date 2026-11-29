@@ -4,9 +4,11 @@ use crate::response::Response as EngineResponse;
 use crate::response::ResponseBody;
 use bytes::Bytes;
 use futures_util::stream::unfold;
+use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use http_body_util::StreamBody;
 use pyo3::exceptions::{PyStopAsyncIteration, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::PyDict;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -94,6 +96,124 @@ impl PyResponse {
     #[getter]
     fn headers(&self) -> &HashMap<String, String> {
         &self.headers
+    }
+}
+
+#[pyclass(name = "ResponseContext")]
+pub struct PyResponseContext {
+    status_code: u16,
+    headers: Py<PyDict>,
+    original_headers: HeaderMap,
+}
+
+#[pymethods]
+impl PyResponseContext {
+    #[getter]
+    fn status_code(&self) -> u16 {
+        self.status_code
+    }
+
+    #[setter]
+    fn set_status_code(&mut self, status_code: u16) -> PyResult<()> {
+        StatusCode::from_u16(status_code)
+            .map_err(|error| PyValueError::new_err(format!("invalid response status: {error}")))?;
+        self.status_code = status_code;
+        Ok(())
+    }
+
+    #[getter]
+    fn headers(&self, py: Python<'_>) -> Py<PyDict> {
+        self.headers.clone_ref(py)
+    }
+}
+
+impl PyResponseContext {
+    pub(super) fn from_engine(py: Python<'_>, response: &EngineResponse) -> PyResult<Self> {
+        let headers = PyDict::new(py);
+        let mut visible_headers = HashMap::<String, Vec<String>>::new();
+        for (name, value) in response.headers.iter() {
+            if let Ok(value) = value.to_str() {
+                visible_headers
+                    .entry(name.as_str().to_string())
+                    .or_default()
+                    .push(value.to_string());
+            }
+        }
+        for (name, values) in visible_headers {
+            headers.set_item(name, values.join(", "))?;
+        }
+        Ok(Self {
+            status_code: response.status.as_u16(),
+            headers: headers.unbind(),
+            original_headers: response.headers.clone(),
+        })
+    }
+
+    pub(super) fn apply_to_engine(
+        &self,
+        py: Python<'_>,
+        response: &mut EngineResponse,
+    ) -> PyResult<()> {
+        response.status = StatusCode::from_u16(self.status_code)
+            .map_err(|error| PyValueError::new_err(format!("invalid response status: {error}")))?;
+
+        let mut current_headers = HashMap::<String, String>::new();
+        for (name, value) in self.headers.bind(py).iter() {
+            let name: String = name.extract()?;
+            let value: String = value.extract()?;
+            let header_name = HeaderName::from_bytes(name.as_bytes()).map_err(|error| {
+                PyValueError::new_err(format!("invalid response header name {name:?}: {error}"))
+            })?;
+            if current_headers
+                .insert(header_name.as_str().to_string(), value)
+                .is_some()
+            {
+                return Err(PyValueError::new_err(format!(
+                    "response headers contain duplicate case-insensitive name {name:?}"
+                )));
+            }
+        }
+
+        let mut original_headers = HashMap::<String, Vec<String>>::new();
+        for (name, value) in self.original_headers.iter() {
+            if let Ok(value) = value.to_str() {
+                original_headers
+                    .entry(name.as_str().to_string())
+                    .or_default()
+                    .push(value.to_string());
+            }
+        }
+
+        for (name, original_values) in &original_headers {
+            let original_value = original_values.join(", ");
+            if current_headers.get(name) != Some(&original_value) {
+                response.headers.remove(name);
+                if let Some(value) = current_headers.get(name) {
+                    response.headers.insert(
+                        HeaderName::from_bytes(name.as_bytes()).expect("validated header name"),
+                        HeaderValue::from_str(value).map_err(|error| {
+                            PyValueError::new_err(format!(
+                                "invalid value for response header {name}: {error}"
+                            ))
+                        })?,
+                    );
+                }
+            }
+        }
+
+        for (name, value) in &current_headers {
+            if !original_headers.contains_key(name) {
+                response.headers.insert(
+                    HeaderName::from_bytes(name.as_bytes()).expect("validated header name"),
+                    HeaderValue::from_str(value).map_err(|error| {
+                        PyValueError::new_err(format!(
+                            "invalid value for response header {name}: {error}"
+                        ))
+                    })?,
+                );
+            }
+        }
+        Ok(())
     }
 }
 

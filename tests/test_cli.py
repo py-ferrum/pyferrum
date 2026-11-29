@@ -135,6 +135,167 @@ class CliTests(unittest.TestCase):
         )
         self.response(port, "core:")
 
+    def test_dev_mode_exposes_only_registered_docs_for_builtin_auth(self):
+        (self.root / "openapi.yaml").write_text("openapi: 3.0.0\npaths: {}\n")
+        identity = 'Identity("123e4567-e89b-42d3-a456-426614174000")'
+        authenticators = (
+            (f'ApiKeyAuth("secret", identity={identity})', {"X-API-Key": "secret"}),
+            (f"BasicAuth(lambda username, password: {identity})", {"Authorization": "Basic dTpw"}),
+            (f"BearerAuth(lambda token: {identity})", {"Authorization": "Bearer token"}),
+        )
+        docs_paths = (
+            "/swagger",
+            "/docs.json",
+            "/swagger-ui-bundle.js",
+            "/swagger-ui-standalone-preset.js",
+            "/swagger-ui.css",
+        )
+
+        def request(port, path, method="GET", headers=None):
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}{path}", method=method, headers=headers or {}
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=2) as response:
+                    return response.status
+            except urllib.error.HTTPError as error:
+                return error.code
+
+        for authenticator, credentials in authenticators:
+            for dev, register_docs in ((False, True), (True, True), (True, False)):
+                with self.subTest(authenticator=authenticator, dev=dev, docs=register_docs):
+                    source = (
+                        "from pathlib import Path\n"
+                        "from pyferrum import Ferrum, Identity, JsonResponse\n"
+                        "from pyferrum.auth import ApiKeyAuth, BasicAuth, BearerAuth\n"
+                        "app = Ferrum()\n"
+                        "@app.on_request\n"
+                        "def custom_hook(request):\n"
+                        "    if request.headers.get('x-block'):\n"
+                        "        return JsonResponse({'blocked': True}, status_code=403)\n"
+                        "@app.on_response\n"
+                        "def custom_response(request, response):\n"
+                        "    if request.headers.get('x-response-block'):\n"
+                        "        response.status_code = 403\n"
+                        f"app.use_auth({authenticator})\n"
+                        "@app.get('/private')\n"
+                        "def private(request): return {'ok': True}\n"
+                    )
+                    source += (
+                        "app.openapi_docs(Path(__file__).with_name('openapi.yaml'))\n"
+                        "@app.post('/docs.json')\n"
+                        "def write_docs(request): return {'ok': True}\n"
+                        if register_docs
+                        else "@app.get('/swagger')\ndef private_swagger(request): return 'private'\n"
+                    )
+                    (self.root / "app.py").write_text(source)
+                    port = _port()
+                    command = self.command("run", "app:app", "--core", "--port", str(port))
+                    if dev:
+                        command.append("--dev")
+                    self.process = subprocess.Popen(
+                        command,
+                        cwd=self.root,
+                        env=self.env,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                    try:
+                        deadline = time.monotonic() + 15
+                        while True:
+                            try:
+                                status = request(port, "/private")
+                                break
+                            except (OSError, urllib.error.URLError):
+                                if self.process.poll() is not None or time.monotonic() >= deadline:
+                                    self.fail("server did not start")
+                                time.sleep(0.05)
+                        self.assertEqual(status, 401)
+                        self.assertEqual(request(port, "/private", headers=credentials), 200)
+                        self.assertEqual(
+                            request(port, "/private", headers={**credentials, "X-Block": "yes"}),
+                            403,
+                        )
+                        self.assertEqual(
+                            request(
+                                port,
+                                "/private",
+                                headers={**credentials, "X-Response-Block": "yes"},
+                            ),
+                            403,
+                        )
+                        if register_docs:
+                            expected = 200 if dev else 401
+                            for path in docs_paths:
+                                self.assertEqual(request(port, path), expected, path)
+                            self.assertEqual(request(port, "/docs.json", method="HEAD"), expected)
+                            self.assertEqual(request(port, "/docs.json", method="POST"), 401)
+                            self.assertEqual(request(port, "/swagger-extra"), 401)
+                            if dev:
+                                self.assertEqual(
+                                    request(port, "/docs.json", headers={"X-Block": "yes"}), 200
+                                )
+                                self.assertEqual(
+                                    request(
+                                        port, "/docs.json", headers={"X-Response-Block": "yes"}
+                                    ),
+                                    200,
+                                )
+                        else:
+                            self.assertEqual(request(port, "/swagger"), 401)
+                    finally:
+                        self.process.send_signal(signal.SIGTERM)
+                        self.process.wait(timeout=15)
+                        self.process = None
+
+    def test_example_dev_docs_are_public_but_api_key_is_still_required(self):
+        self.env["EXAMPLE_API_KEY"] = "example-test-key"
+        self.env["EXAMPLE_IDENTITY_UUID"] = "123e4567-e89b-42d3-a456-426614174000"
+        port = _port()
+        self.process = subprocess.Popen(
+            self.command("run", "app:app", "--core", "--dev", "--port", str(port)),
+            cwd=ROOT / "example-app",
+            env=self.env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+        def request(path, headers=None):
+            req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers=headers or {})
+            try:
+                with urllib.request.urlopen(req, timeout=2) as response:
+                    return response.status, response.read()
+            except urllib.error.HTTPError as error:
+                return error.code, error.read()
+
+        deadline = time.monotonic() + 15
+        while True:
+            try:
+                status, body = request("/docs.json")
+                break
+            except (OSError, urllib.error.URLError):
+                if self.process.poll() is not None or time.monotonic() >= deadline:
+                    self.fail("example server did not start")
+                time.sleep(0.05)
+
+        self.assertEqual(status, 200)
+        spec = json.loads(body)
+        self.assertEqual(
+            spec["components"]["securitySchemes"]["ApiKeyAuth"],
+            {"type": "apiKey", "in": "header", "name": "X-API-Key"},
+        )
+        self.assertIn({"ApiKeyAuth": []}, spec["security"])
+        self.assertEqual(spec["paths"]["/"]["get"]["security"], [])
+        self.assertEqual(request("/swagger")[0], 200)
+        self.assertEqual(request("/swagger-ui-bundle.js")[0], 200)
+        self.assertEqual(request("/")[0], 200)
+        self.assertEqual(request("/whoami")[0], 401)
+        self.assertEqual(request("/whoami", {"X-API-Key": "wrong"})[0], 401)
+        status, body = request("/whoami", {"X-API-Key": "example-test-key"})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["identity"]["id"], "123e4567-e89b-42d3-a456-426614174000")
+        self.assertEqual(request("/users/42")[0], 401)
+
     def test_ctrl_c_prints_simple_shutdown_message(self):
         (self.root / "app.py").write_text(_app("stopping"))
         port = _port()

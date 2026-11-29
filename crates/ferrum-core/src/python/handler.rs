@@ -55,7 +55,7 @@ impl Handler for PyHandler {
             let result = tokio::task::spawn_blocking(move || {
                 let _permit = permit;
                 Python::attach(|py| -> PyResult<EngineResponse> {
-                    let py_req = Py::new(py, PyRequest::from_engine(req))?;
+                    let py_req = Py::new(py, PyRequest::from_engine(req)?)?;
                     let awaitable_or_value = callback.as_ref().call1(py, (py_req,))?;
                     let is_awaitable: bool = {
                         let inspect = py.import("inspect")?;

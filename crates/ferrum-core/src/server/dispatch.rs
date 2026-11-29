@@ -1,4 +1,6 @@
+use super::auth::ApiKeyDecision;
 use super::config::ServerConfig;
+use super::hooks::{NoopRequestHooks, RequestHookOutcome, RequestHooks};
 use super::metrics::{next_request_id, RateLimiter, ServerMetrics};
 use crate::request::Request;
 use crate::response::Response;
@@ -8,6 +10,7 @@ use flate2::{write::GzEncoder, Compression};
 use http::{HeaderMap, Method, Request as HttpRequest, Response as HttpResponse, StatusCode};
 use http_body_util::BodyExt;
 use hyper::body::Incoming;
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::io::Write;
 use std::net::{IpAddr, SocketAddr};
@@ -35,6 +38,7 @@ pub(super) async fn dispatch(
     rate_limiter: Arc<RateLimiter>,
     request_slots: Option<Arc<Semaphore>>,
     metrics: Arc<ServerMetrics>,
+    hooks: Arc<dyn RequestHooks>,
 ) -> Result<HttpResponse<crate::response::ResponseBody>, Infallible> {
     let access = config
         .request_logging
@@ -52,6 +56,7 @@ pub(super) async fn dispatch(
         rate_limiter,
         request_slots,
         metrics,
+        hooks,
     )
     .await?;
     let mut response = response;
@@ -93,9 +98,20 @@ async fn dispatch_inner(
     rate_limiter: Arc<RateLimiter>,
     request_slots: Option<Arc<Semaphore>>,
     metrics: Arc<ServerMetrics>,
+    hooks: Arc<dyn RequestHooks>,
 ) -> Result<HttpResponse<crate::response::ResponseBody>, Infallible> {
     let method = req.method().clone();
     let path = req.uri().path().to_string();
+    let dev_docs = (method == Method::GET || method == Method::HEAD)
+        && config
+            .dev_docs_paths
+            .iter()
+            .any(|candidate| candidate == &path);
+    let hooks: Arc<dyn RequestHooks> = if dev_docs {
+        Arc::new(NoopRequestHooks)
+    } else {
+        hooks
+    };
     let query_string = req.uri().query().unwrap_or("").to_string();
     let headers = req.headers().clone();
     let accepts_gzip = headers
@@ -276,25 +292,26 @@ async fn dispatch_inner(
         return Ok(response);
     }
 
-    if config.metrics_enabled && path == "/metrics" {
-        let response = if method == Method::GET {
-            let body = format!(
-                "# TYPE pyferrum_requests_total counter\npyferrum_requests_total {}\n# TYPE pyferrum_requests_in_flight gauge\npyferrum_requests_in_flight {}\n",
-                metrics.requests_total.load(Ordering::Relaxed),
-                metrics.requests_in_flight.load(Ordering::Relaxed),
-            );
-            Response::text(body).with_header("cache-control", "no-store")
-        } else if method == Method::HEAD {
-            Response::new(StatusCode::OK, Bytes::new(), "text/plain; charset=utf-8")
-                .with_header("cache-control", "no-store")
-        } else if method == Method::OPTIONS {
-            Response::new(StatusCode::NO_CONTENT, Bytes::new(), "text/plain")
-                .with_header("allow", "GET, HEAD, OPTIONS")
-        } else {
-            Response::method_not_allowed()
-        };
-        return Ok(render(response, &config, &request_id, accepts_gzip));
-    }
+    let api_key_identity = match (&config.api_key_auth, dev_docs) {
+        (_, true) => None,
+        (Some(auth), false) => match auth.authenticates(&headers, &path) {
+            ApiKeyDecision::NotRequired => None,
+            ApiKeyDecision::Rejected => {
+                return Ok(render(
+                    Response::new(
+                        StatusCode::UNAUTHORIZED,
+                        Bytes::from_static(b"{\"error\":\"unauthorized\"}"),
+                        "application/json; charset=utf-8",
+                    ),
+                    &config,
+                    &request_id,
+                    accepts_gzip,
+                ));
+            }
+            ApiKeyDecision::Authenticated(identity) => Some(identity),
+        },
+        (None, false) => None,
+    };
 
     let _request_permit = match request_slots.as_ref() {
         Some(slots) => match slots.clone().try_acquire_owned() {
@@ -354,80 +371,6 @@ async fn dispatch_inner(
 
     let query_params = Request::parse_query(&query_string);
 
-    if method == Method::OPTIONS {
-        let Some(allowed_methods) = router.allowed_methods(&path) else {
-            return Ok(render(
-                Response::not_found(),
-                &config,
-                &request_id,
-                accepts_gzip,
-            ));
-        };
-        let allow = allowed_methods
-            .iter()
-            .map(Method::as_str)
-            .collect::<Vec<_>>()
-            .join(", ");
-        let response = Response::new(StatusCode::NO_CONTENT, Bytes::new(), "text/plain")
-            .with_header("allow", &allow);
-        return Ok(render(response, &config, &request_id, accepts_gzip));
-    }
-
-    if method == Method::HEAD {
-        let Some(allowed_methods) = router.allowed_methods(&path) else {
-            return Ok(render(
-                Response::not_found(),
-                &config,
-                &request_id,
-                accepts_gzip,
-            ));
-        };
-        if !allowed_methods.contains(&Method::GET) && !allowed_methods.contains(&Method::HEAD) {
-            return Ok(render(
-                Response::method_not_allowed(),
-                &config,
-                &request_id,
-                accepts_gzip,
-            ));
-        }
-        return Ok(render(
-            Response::new(StatusCode::OK, Bytes::new(), "application/octet-stream"),
-            &config,
-            &request_id,
-            accepts_gzip,
-        ));
-    }
-
-    // Match route.
-    let (handler, path_params) = match router.match_route(&method, &path) {
-        Ok(m) => m,
-        Err(crate::router::RouterError::NotFound) => {
-            return Ok(render(
-                Response::not_found(),
-                &config,
-                &request_id,
-                accepts_gzip,
-            ));
-        }
-        Err(crate::router::RouterError::MethodNotAllowed) => {
-            return Ok(render(
-                Response::method_not_allowed(),
-                &config,
-                &request_id,
-                accepts_gzip,
-            ));
-        }
-        Err(e) => {
-            warn!(error = %e, "router error");
-            return Ok(render(
-                Response::internal_error("router error"),
-                &config,
-                &request_id,
-                accepts_gzip,
-            ));
-        }
-    };
-
     let forwarded = config.trusted_proxies.contains(&remote.ip());
     let forwarded_client = forwarded
         .then(|| {
@@ -447,29 +390,193 @@ async fn dispatch_inner(
             .filter(|value| *value == "http" || *value == "https")
             .unwrap_or("http")
             .to_string()
+    } else if config.tls_cert_file.is_some() {
+        "https".to_string()
     } else {
-        if config.tls_cert_file.is_some() {
-            "https".to_string()
-        } else {
-            "http".to_string()
-        }
+        "http".to_string()
     };
 
-    let req = Request {
+    let mut req = Request {
         method: method.as_str().to_string(),
-        path,
+        path: path.clone(),
         query_string,
         query_params,
         headers,
-        path_params,
+        path_params: HashMap::new(),
         body,
         remote_addr: Some(forwarded_client.unwrap_or(remote)),
         scheme,
+        identity: api_key_identity,
     };
+
+    req = match timeout(config.request_timeout, hooks.on_request(req.clone())).await {
+        Ok(Ok(RequestHookOutcome::Continue(Some(identity)))) => {
+            req.identity = Some(identity);
+            req
+        }
+        Ok(Ok(RequestHookOutcome::Continue(None))) => req,
+        Ok(Ok(RequestHookOutcome::Respond(response, identity))) => {
+            req.identity = identity;
+            return Ok(render_with_hooks(
+                &hooks,
+                req,
+                response,
+                &config,
+                &request_id,
+                accepts_gzip,
+            )
+            .await);
+        }
+        Ok(Err(error)) => {
+            error!(error = %error, "on_request hook error");
+            return Ok(render_with_hooks(
+                &hooks,
+                req,
+                Response::internal_error("on_request hook error"),
+                &config,
+                &request_id,
+                accepts_gzip,
+            )
+            .await);
+        }
+        Err(_) => {
+            warn!("on_request hook timed out");
+            return Ok(render_with_hooks(
+                &hooks,
+                req,
+                Response::gateway_timeout(),
+                &config,
+                &request_id,
+                accepts_gzip,
+            )
+            .await);
+        }
+    };
+
+    if config.metrics_enabled && path == "/metrics" {
+        let response = if method == Method::GET {
+            let body = format!(
+                "# TYPE pyferrum_requests_total counter\npyferrum_requests_total {}\n# TYPE pyferrum_requests_in_flight gauge\npyferrum_requests_in_flight {}\n",
+                metrics.requests_total.load(Ordering::Relaxed),
+                metrics.requests_in_flight.load(Ordering::Relaxed),
+            );
+            Response::text(body).with_header("cache-control", "no-store")
+        } else if method == Method::HEAD {
+            Response::new(StatusCode::OK, Bytes::new(), "text/plain; charset=utf-8")
+                .with_header("cache-control", "no-store")
+        } else if method == Method::OPTIONS {
+            Response::new(StatusCode::NO_CONTENT, Bytes::new(), "text/plain")
+                .with_header("allow", "GET, HEAD, OPTIONS")
+        } else {
+            Response::method_not_allowed()
+        };
+        return Ok(
+            render_with_hooks(&hooks, req, response, &config, &request_id, accepts_gzip).await,
+        );
+    }
+
+    if method == Method::OPTIONS {
+        let Some(allowed_methods) = router.allowed_methods(&path) else {
+            return Ok(render_with_hooks(
+                &hooks,
+                req,
+                Response::not_found(),
+                &config,
+                &request_id,
+                accepts_gzip,
+            )
+            .await);
+        };
+        let allow = allowed_methods
+            .iter()
+            .map(Method::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let response = Response::new(StatusCode::NO_CONTENT, Bytes::new(), "text/plain")
+            .with_header("allow", &allow);
+        return Ok(
+            render_with_hooks(&hooks, req, response, &config, &request_id, accepts_gzip).await,
+        );
+    }
+
+    if method == Method::HEAD {
+        let Some(allowed_methods) = router.allowed_methods(&path) else {
+            return Ok(render_with_hooks(
+                &hooks,
+                req,
+                Response::not_found(),
+                &config,
+                &request_id,
+                accepts_gzip,
+            )
+            .await);
+        };
+        if !allowed_methods.contains(&Method::GET) && !allowed_methods.contains(&Method::HEAD) {
+            return Ok(render_with_hooks(
+                &hooks,
+                req,
+                Response::method_not_allowed(),
+                &config,
+                &request_id,
+                accepts_gzip,
+            )
+            .await);
+        }
+        return Ok(render_with_hooks(
+            &hooks,
+            req,
+            Response::new(StatusCode::OK, Bytes::new(), "application/octet-stream"),
+            &config,
+            &request_id,
+            accepts_gzip,
+        )
+        .await);
+    }
+
+    // Match route.
+    let (handler, path_params) = match router.match_route(&method, &path) {
+        Ok(m) => m,
+        Err(crate::router::RouterError::NotFound) => {
+            return Ok(render_with_hooks(
+                &hooks,
+                req,
+                Response::not_found(),
+                &config,
+                &request_id,
+                accepts_gzip,
+            )
+            .await);
+        }
+        Err(crate::router::RouterError::MethodNotAllowed) => {
+            return Ok(render_with_hooks(
+                &hooks,
+                req,
+                Response::method_not_allowed(),
+                &config,
+                &request_id,
+                accepts_gzip,
+            )
+            .await);
+        }
+        Err(e) => {
+            warn!(error = %e, "router error");
+            return Ok(render_with_hooks(
+                &hooks,
+                req,
+                Response::internal_error("router error"),
+                &config,
+                &request_id,
+                accepts_gzip,
+            )
+            .await);
+        }
+    };
+
+    req.path_params = path_params;
 
     // Python interop is isolated to the selected handler adapter; the
     // surrounding request pipeline remains in Rust.
-    let resp = match timeout(config.request_timeout, handler.handle(req)).await {
+    let resp = match timeout(config.request_timeout, handler.handle(req.clone())).await {
         Ok(Ok(r)) => r,
         Ok(Err(e)) => {
             error!(error = %e, "handler error");
@@ -484,7 +591,30 @@ async fn dispatch_inner(
         }
     };
 
-    Ok(render(resp, &config, &request_id, accepts_gzip))
+    Ok(render_with_hooks(&hooks, req, resp, &config, &request_id, accepts_gzip).await)
+}
+
+async fn render_with_hooks(
+    hooks: &Arc<dyn RequestHooks>,
+    request: Request,
+    response: Response,
+    config: &ServerConfig,
+    request_id: &str,
+    accepts_gzip: bool,
+) -> HttpResponse<crate::response::ResponseBody> {
+    let response = match timeout(config.request_timeout, hooks.on_response(request, response)).await
+    {
+        Ok(Ok(response)) => response,
+        Ok(Err(error)) => {
+            error!(error = %error, "on_response hook error");
+            Response::internal_error("on_response hook error")
+        }
+        Err(_) => {
+            warn!("on_response hook timed out");
+            Response::gateway_timeout()
+        }
+    };
+    render(response, config, request_id, accepts_gzip)
 }
 
 fn cors_origin_allowed(config: &ServerConfig, origin: Option<&str>) -> bool {

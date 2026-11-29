@@ -32,17 +32,21 @@ except ImportError:
     import tomli as tomllib
 
 from . import _pyferrum as _native_extension
-from ._pyferrum import (
+from ._pyferrum_core import (
+    Identity,
     Request,
     Response,
+    ResponseContext,
     StreamingResponse,
     _Ferrum,
 )
-from ._pyferrum import __version__ as __version__
+from ._pyferrum_core import __version__ as __version__
 
 __all__ = [
     "Ferrum",
     "Request",
+    "Identity",
+    "ResponseContext",
     "Response",
     "StreamingResponse",
     "JsonResponse",
@@ -291,8 +295,56 @@ class Ferrum(_Ferrum):
         self, server_name: str = "pyferrum/1.2.0", max_python_in_flight: int = 100
     ) -> None:
         del server_name, max_python_in_flight
+        self._auth_configured = False
+        self._docs_paths: tuple[str, ...] = ()
         if getattr(_native_extension, "__pyferrum_native_routes__", False):
             self._load_native_routes(str(_native_extension.__file__))
+
+    def on_request(self, handler: F) -> F:
+        """Register a sync or async hook that runs before route matching.
+
+        Return ``None`` to continue, an ``Identity`` to attach an identity to
+        the request, or a response to stop processing.
+        """
+        self._register_on_request(handler)
+        return handler
+
+    def on_response(self, handler: F) -> F:
+        """Register a sync or async hook that runs before a response is sent.
+
+        The hook receives a ``ResponseContext`` whose status and headers can be
+        changed. Return ``None`` after making any changes.
+        """
+        self._register_on_response(handler)
+        return handler
+
+    def use_auth(self, authenticator: Any) -> None:
+        """Enable one built-in authenticator before starting the server.
+
+        API-key checks run in Rust. Basic and Bearer authenticators use the
+        supplied Python verifier callback.
+        """
+        if self._auth_configured:
+            raise ValueError("only one authenticator can be configured")
+
+        from .auth import ApiKeyAuth, BasicAuth, BearerAuth
+
+        if isinstance(authenticator, ApiKeyAuth):
+            self._configure_api_key_auth(
+                authenticator.header,
+                authenticator.secret,
+                authenticator.identity,
+                list(authenticator.public_paths),
+            )
+        elif isinstance(authenticator, (BasicAuth, BearerAuth)):
+            self.on_request(authenticator.make_hook())
+        else:
+            raise TypeError("authenticator must be ApiKeyAuth, BasicAuth, or BearerAuth")
+        self._auth_configured = True
+
+    def _enable_dev_docs(self) -> None:
+        if self._docs_paths:
+            self._set_dev_docs_paths(list(self._docs_paths))
 
     def load_routes(
         self,
@@ -400,7 +452,7 @@ class Ferrum(_Ferrum):
             ValueError: The YAML is invalid or does not contain an OpenAPI 3
                 document with a ``paths`` object, or either docs route conflicts.
         """
-        self._register_openapi_docs(str(spec_file))
+        self._docs_paths = tuple(self._register_openapi_docs(str(spec_file)))
 
     def redirect(self, path: str, location: str, status_code: int = 302) -> None:
         """Register a Rust-only GET redirect.
@@ -452,13 +504,13 @@ class Ferrum(_Ferrum):
             ValueError: A worker count, limit or native configuration is invalid.
             OSError: The listener or TLS configuration cannot be initialized.
         """
-        workers = int(kwargs.pop("workers", 1))
+        workers = int(kwargs.pop("workers", 2))
         restart_limit = int(kwargs.pop("worker_restart_limit", 3))
         if workers <= 0:
             raise ValueError("workers must be greater than zero")
         if restart_limit < 0:
             raise ValueError("worker_restart_limit cannot be negative")
-        if workers == 1 or os.environ.get("PYFERRUM_WORKER"):
+        if workers == 2 or os.environ.get("PYFERRUM_WORKER"):
             entry, dev, debug = getattr(self, "_pyferrum_launch_info", (sys.argv[0], None, None))
             print(
                 f"Registered routes: {self.route_count()}\n"

@@ -29,6 +29,8 @@ tokio-rustls = { workspace = true }
 socket2 = { workspace = true }
 flate2 = { workspace = true }
 libloading = "0.8"
+subtle = "2"
+uuid = "1"
 pyo3 = { workspace = true }
 pyo3-async-runtimes = { workspace = true }
 pyferrum-sdk = { path = "../../python/pyferrum/_pyferrum_sdk" }

@@ -121,6 +121,14 @@ included with the Python package. Invalid YAML, invalid fragments, or a
 document without an OpenAPI 3 version and `paths` object raise `ValueError`;
 file read failures raise `OSError`.
 
+When started with `pyferrum run --dev`, registered documentation and its
+Swagger assets are public for GET and HEAD requests, even when a built-in
+authenticator is configured. Other methods and routes remain protected.
+Request and response hooks are skipped for these documentation requests, so
+custom authentication hooks cannot block them. Server limits still apply.
+Without `--dev`, the configured authentication policy and hooks apply normally.
+Development mode can expose your API specification; do not use it in production.
+
 ### `redirect(path, location, status_code=302)`
 
 Registers a Rust-served `GET` redirect. The status must be in the 3xx range.
@@ -142,10 +150,140 @@ Each handler receives one `Request`:
 | `body` | `bytes` | Fully buffered request body. |
 | `remote_addr` | `str \| None` | Client socket address, or the forwarded address when the peer is a configured trusted proxy. |
 | `scheme` | `str` | `"http"` or `"https"`; trusted forwarded protocol is used for configured proxies. |
+| `identity` | `dict[str, Any] \| None` | Authenticated identity supplied by an authenticator or an `on_request` hook. |
 
 Use `request.headers.get("authorization")` to read an `Authorization` header.
-The framework does not parse credentials, authenticate a principal, or enforce
-permissions.
+
+## Authentication and lifecycle hooks
+
+Authentication is opt-in. Without `app.use_auth(...)`, requests remain
+unauthenticated and public as before. PyFerrum does not provide a user
+database, password store, token issuer, JWT policy, or permission/role engine.
+
+`Identity(id, claims=None)` accepts a UUID string or Python `uuid.UUID`. IDs
+are required and are exposed as canonical UUID strings in `Identity.id` and
+`request.identity["id"]`. Claims must be a JSON-compatible dictionary; an
+`id` claim cannot override the identity's UUID. `request.identity` is `None`
+when no identity was attached. PyFerrum does not generate or persist IDs.
+
+### API keys
+
+`ApiKeyAuth` is checked in Rust before the request body is read. It compares
+the configured key against a header using a constant-time comparison. By
+default it protects all paths; use `public_paths` to exempt paths. Patterns
+may be exact paths, `{parameter}` segments, or a trailing `/*` prefix.
+
+```python
+from pyferrum import Ferrum, Identity, Request
+from pyferrum.auth import ApiKeyAuth
+
+app = Ferrum()
+app.use_auth(
+    ApiKeyAuth.from_env(
+        "PYFERRUM_API_KEY",
+        identity=Identity("123e4567-e89b-42d3-a456-426614174000"),
+        header="X-API-Key",
+        public_paths=["/health"],
+    )
+)
+
+@app.get("/health")
+def health(request: Request):
+    return {"ok": True}
+
+@app.get("/private")
+def private(request: Request):
+    return {"identity": request.identity}
+```
+
+Missing or incorrect keys receive `401 Unauthorized`. An explicit, stable
+`Identity` is required; the application owns its UUID. This
+authenticator has one shared key and identity; use a custom verifier if clients
+need separate credentials and identities. For browser clients, add custom headers such as
+`X-API-Key` to `cors_allowed_headers`; CORS is disabled by default.
+
+### Basic and Bearer authentication
+
+Basic and Bearer schemes use application-supplied verifier callbacks. A
+callback may be sync or async and returns an `Identity` for valid credentials,
+or `None` for invalid credentials.
+
+```python
+from pyferrum import Ferrum, Identity, Request
+from pyferrum.auth import BasicAuth
+
+app = Ferrum()
+
+def verify_password(username: str, password: str) -> Identity | None:
+    # Replace these with your account lookup and password-hash verifier.
+    account = find_account(username)
+    if account is not None and verify_password_hash(account.password_hash, password):
+        return Identity(account.id, {"roles": ["reader"]})
+    return None
+
+app.use_auth(BasicAuth(verify_password, public_paths=["/health"]))
+
+@app.get("/private")
+def private(request: Request):
+    return {"identity": request.identity}
+```
+
+Use `app.use_auth(BearerAuth(verify_token))` for Bearer tokens. The callback
+owns token validation: a Bearer token may be opaque or JWT, and PyFerrum does
+not assume either format. Use HTTPS for Basic credentials and protect secrets
+and signing keys using your application's secret-management practices.
+
+Only one built-in authenticator can be configured per app. Custom schemes can
+be implemented with `on_request` hooks. Basic and Bearer authenticators register
+their request hook at the point `use_auth()` is called; an earlier hook that
+returns a response stops processing before authentication.
+
+### Request and response hooks
+
+Hooks may be sync or async. Request hooks run after the body is collected and
+before route matching; `request.path_params` is therefore empty in the hook.
+They run in registration order:
+
+- Return `None` to continue.
+- Return `Identity(id, claims)` to attach an identity; the route handler
+  receives it as `request.identity`.
+- Return a normal response value (such as `JsonResponse(...)`) to stop the
+  request and return that response.
+
+If a request hook returns a response, response hooks still run. Response hooks
+run in registration order after the route response is created and before it is
+sent. They receive a `ResponseContext` with mutable `status_code` and
+`headers`; the body is intentionally not exposed, so the hook also works with
+streaming responses. Return `None` after making changes.
+
+```python
+from pyferrum import Ferrum, Identity, JsonResponse, Request, ResponseContext
+
+app = Ferrum()
+
+@app.on_request
+def identify(request: Request):
+    token = request.headers.get("x-custom-token")
+    if token != "known-token":
+        return JsonResponse({"error": "unauthorized"}, status_code=401)
+    return Identity("123e4567-e89b-42d3-a456-426614174000", {"roles": ["reader"]})
+
+@app.on_response
+def add_header(request: Request, response: ResponseContext):
+    response.headers["X-Processed-Path"] = request.path
+
+@app.get("/private")
+def private(request: Request):
+    return {"identity": request.identity}
+```
+
+An exception or invalid return value from a hook becomes a logged `500`
+response. Each hook phase is subject to the configured request timeout and a
+timeout produces `504`; synchronous Python code cannot be forcibly stopped.
+Hooks apply to normal dispatched requests; early server responses
+such as CORS preflights, header/body limits, and rate limiting may
+return before Python hooks run. Native API-key rejection also happens before
+Python hooks so the request body is not read for invalid credentials.
 
 ### Request methods
 

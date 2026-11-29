@@ -12,8 +12,15 @@ x-route-doc-files:
   - openapi-fragments/users.yaml
   - openapi-fragments/echo.yaml
 paths: {}
+security:
+  - {}
+  - ApiKeyAuth: []
 components:
   securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
     BearerAuth:
       type: http
       scheme: bearer

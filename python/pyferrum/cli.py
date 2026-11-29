@@ -380,6 +380,8 @@ def _serve(
     app = getattr(module, object_name)
     if not isinstance(app, Ferrum):
         raise TypeError(f"{entry!r} must refer to a Ferrum instance")
+    if dev:
+        app._enable_dev_docs()
     if native_library is not None:
         app._load_native_routes(str(native_library))
     app._pyferrum_launch_info = (entry, dev, debug)
