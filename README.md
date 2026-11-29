@@ -9,8 +9,6 @@
 application behavior in Python; pyferrum uses Tokio and Hyper for its server,
 router, and selected request/response fast paths.
 
-Version **1.2.0** adds locally bundled OpenAPI/Swagger UI documentation while
-preserving Rust routing with `HEAD`, `OPTIONS`, and multi-method TOML routes.
 pyferrum is not an ASGI/WSGI server and is not a drop-in replacement for
 FastAPI, Flask, or Django. See the comparison and current limitations below
 before choosing it.
@@ -157,6 +155,9 @@ for the supported options.
   downloads, redirects, and server-sent events.
 - Async Python response streaming from bytes/text chunks. Request bodies are
   buffered, with a 10 MiB engine default.
+- Rust-handled `HEAD` and `OPTIONS` responses, plus string or multi-method
+  TOML route tables. `GET` implies `HEAD`, and preflight-style `OPTIONS`
+  reports the methods registered for a matching path.
 - Request/body/connection/shutdown timeouts, header count and size limits,
   request IDs, configurable security headers, optional fixed-window
   per-client-IP rate limiting, CORS origin/method/header controls, and an
@@ -167,7 +168,12 @@ for the supported options.
 - Rust routes defined with `export_routes!`, plus static-file and redirect
   helpers.
 - Locally bundled Swagger UI at `/swagger` for an OpenAPI 3 YAML file configured
-  with `app.openapi_docs(...)`; the docs UI needs no internet connection.
+  with `app.openapi_docs(...)`; route fragments can be assembled with
+  `x-route-doc-files`, and the parsed document is available as JSON at
+  `/docs.json`. The docs UI needs no internet connection.
+- Custom Rust route crates built into the active Python extension through
+  `pyferrum build`, with `pyferrum verify` and explicit `run --build`/`run --core`
+  workflows.
 - Optional Rust native route plugins. Plugins run synchronously in-process,
   are not sandboxed, and must be trusted.
 - A `pyferrum` command-line runner and optional worker subprocesses on
@@ -182,19 +188,23 @@ reference, see [API.md](API.md).
 ## Comparison
 
 These projects solve related but different problems. This table compares
-their documented roles, not benchmark results.
+their documented roles and supported integration boundaries, not benchmark
+results or universal recommendations.
 
 | Project | Main role | Application interface | Important distinction |
 | --- | --- | --- | --- |
-| **pyferrum** | Rust HTTP runtime with Python route handlers | pyferrum decorators and request/response types | Does not currently host ASGI/WSGI apps or provide built-in OpenAPI, request-model validation, or a broad extension ecosystem. |
-| **FastAPI** | Python ASGI web framework | ASGI, type hints, dependency injection | Includes an established validation and OpenAPI workflow and integrates with ASGI servers such as Uvicorn. |
-| **Flask** | Python WSGI web framework | WSGI and Flask extensions | Offers a mature, flexible Python framework and extension ecosystem. |
-| **Uvicorn / Hypercorn** | ASGI servers | ASGI application objects | These are servers rather than direct equivalents to a routing framework; they commonly run FastAPI or Starlette apps. |
+| **pyferrum** | Rust HTTP runtime with Python route handlers | pyferrum decorators and request/response types | Provides direct Rust/Python routes, locally bundled OpenAPI/Swagger docs, sync/async handlers, streaming/SSE responses, TLS, CORS, gzip, metrics, and workers. It does not host ASGI/WSGI apps or generate OpenAPI schemas or validate request models. |
+| **FastAPI** | Python ASGI web framework | ASGI, type hints, dependency injection | Provides an established validation and OpenAPI generation workflow and commonly runs behind Uvicorn or another ASGI server. |
+| **Flask** | Python WSGI web framework | WSGI and Flask extensions | Offers mature WSGI compatibility, templates, and a broad extension ecosystem. |
+| **Django** | Full-stack Python web framework | Django URLs, views, ORM, templates | Provides a broad batteries-included ecosystem and ASGI/WSGI deployment; OpenAPI and API validation are commonly supplied through integrations. |
+| **Uvicorn / Hypercorn** | ASGI servers | ASGI application objects | Server runtimes rather than direct equivalents to a routing framework; they commonly host FastAPI or Starlette applications. |
 
 Choose pyferrum when you want its Rust-backed server and direct Python
-decorator API, and its narrower ecosystem meets your needs. Choose FastAPI,
-Flask, or Django when their compatibility, validation, middleware, or ecosystem
-is a requirement. There are no performance numbers or universal speedup
+decorator API, custom Rust routes, and local OpenAPI documentation, and its
+narrower ecosystem meets your needs. Choose FastAPI, Flask, or Django when
+their compatibility, validation, middleware, ORM, or ecosystem is a requirement.
+Choose Uvicorn or Hypercorn when you need to host an existing ASGI application.
+There are no performance numbers or universal speedup
 claims in this README.
 
 ## Current limitations
@@ -204,7 +214,9 @@ In particular, pyferrum does not currently include:
 
 - ASGI/WSGI hosting or compatibility adapters.
 - Built-in authentication/authorization or CSRF middleware, or an ORM.
-- OpenAPI generation or built-in schema-based request validation.
+- OpenAPI schema generation or built-in schema-based request validation.
+  The bundled Swagger UI serves an explicitly supplied OpenAPI 3 YAML file;
+  it does not generate that document from Python routes.
 - WebSockets or streaming request-body APIs.
 - HTTP/3; explicit HTTP/2 TLS ALPN behavior and integration coverage remain
   roadmap work.
