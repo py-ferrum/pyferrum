@@ -1,7 +1,8 @@
 # pyferrum roadmap
 
-pyferrum 1.1.0 extends the first stable public API with build-before-run Rust
-route integration. The project is
+pyferrum 1.1.1 refines the routing baseline with Rust-handled `HEAD` and
+`OPTIONS` requests and TOML route entries that can register multiple methods.
+The project is
 intentionally narrower than full Python web frameworks. This roadmap tracks
 unimplemented work; it does not imply a release date or guarantee that every
 item will be built. Priorities may change with user feedback.

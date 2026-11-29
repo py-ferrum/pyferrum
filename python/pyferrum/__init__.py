@@ -257,7 +257,7 @@ class Ferrum(_Ferrum):
 
     Args:
         server_name: Value of the HTTP Server header. An empty string disables it.
-            Defaults to ``"pyferrum/1.1"``.
+            Defaults to ``"pyferrum/1.1.1"``.
         max_python_in_flight: Maximum concurrent Python handler invocations
             per application instance. Must be positive; excess requests receive
             HTTP 503. Defaults to 100.
@@ -287,7 +287,7 @@ class Ferrum(_Ferrum):
         ```
     """
 
-    def __init__(self, server_name: str = "pyferrum/1.1", max_python_in_flight: int = 100) -> None:
+    def __init__(self, server_name: str = "pyferrum/1.1.1", max_python_in_flight: int = 100) -> None:
         del server_name, max_python_in_flight
         if getattr(_native_extension, "__pyferrum_native_routes__", False):
             self._load_native_routes(str(_native_extension.__file__))

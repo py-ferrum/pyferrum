@@ -9,7 +9,8 @@
 application behavior in Python; pyferrum uses Tokio and Hyper for its server,
 router, and selected request/response fast paths.
 
-Version **1.1.0** adds build-before-run Rust routing support. pyferrum is not an
+Version **1.1.1** refines Rust routing with Rust-handled `HEAD` and `OPTIONS`
+requests and TOML routes that can list multiple HTTP methods. pyferrum is not an
 ASGI/WSGI server and is not a drop-in replacement for FastAPI, Flask, or Django.
 See the comparison and current limitations below before choosing it.
 
@@ -195,7 +196,7 @@ claims in this README.
 
 ## Current limitations
 
-The 1.1.0 API release does not imply feature parity with larger frameworks.
+The 1.1.1 API release does not imply feature parity with larger frameworks.
 In particular, pyferrum does not currently include:
 
 - ASGI/WSGI hosting or compatibility adapters.
