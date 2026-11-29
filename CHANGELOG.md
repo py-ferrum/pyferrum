@@ -13,6 +13,9 @@ Notable changes are recorded here. This project follows
 - Swagger UI is bundled with the Rust extension and served at `/swagger`.
 - The parsed OpenAPI document is served as JSON at `/docs.json`, while the
   example application loads `example-app/openapi.yaml`.
+- `x-route-doc-files` in the root OpenAPI YAML assembles route fragments from
+  paths relative to that file, merging paths and components into the served
+  document.
 - Route conflicts, unreadable files, invalid YAML, unsupported OpenAPI versions,
   and missing `paths` objects are reported during setup.
 

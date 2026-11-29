@@ -3,63 +3,15 @@ info:
   title: PyFerrum example API
   version: 1.2.0
   description: Example endpoints served by the configurable pyferrum app.
-paths:
-  /:
-    get:
-      summary: Get the welcome message
-      responses:
-        "200":
-          description: Welcome message
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  hello:
-                    type: string
-                  documentation:
-                    type: string
-  /users/{id}:
-    get:
-      summary: Get a user
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: integer
-      responses:
-        "200":
-          description: User details
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  id:
-                    type: integer
-                  name:
-                    type: string
-        "400":
-          description: The user ID is not an integer
-  /echo:
-    post:
-      summary: Echo a JSON request body
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-      responses:
-        "200":
-          description: The submitted JSON value
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  echoed: {}
+tags:
+  - name: General
+  - name: Users
+  - name: Echo
+x-route-doc-files:
+  - openapi-fragments/general.yaml
+  - openapi-fragments/users.yaml
+  - openapi-fragments/echo.yaml
+paths: {}
 components:
   securitySchemes:
     BearerAuth:

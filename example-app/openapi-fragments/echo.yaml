@@ -1,0 +1,21 @@
+paths:
+  /echo:
+    post:
+      tags:
+        - Echo
+      summary: Echo a JSON request body
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: The submitted JSON value
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  echoed: {}

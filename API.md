@@ -108,13 +108,18 @@ Swagger UI at `/swagger` and the parsed JSON document at `/docs.json`:
 app.openapi_docs("openapi.yaml")
 ```
 
-The YAML file is read once during application setup, so edits require an
-application restart. The Swagger UI HTML, JavaScript, and CSS are bundled into
-the Rust extension and served locally; rendering the docs does not require
-internet access. Swagger UI's Apache 2.0 license and notice are included with
-the Python package. Route conflicts, invalid YAML, or a document without an
-OpenAPI 3 version and `paths` object raise `ValueError`; file read failures
-raise `OSError`.
+The root YAML may list route fragments with `x-route-doc-files`, an array of
+YAML paths relative to the root file. Each fragment contains a `paths` object;
+optional `components` entries are merged as well. Duplicate paths or component
+names are rejected. The extension is removed from the served OpenAPI document.
+
+The root and fragment files are read once during application setup, so edits
+require an application restart. The Swagger UI HTML, JavaScript, and CSS are
+bundled into the Rust extension and served locally; rendering the docs does
+not require internet access. Swagger UI's Apache 2.0 license and notice are
+included with the Python package. Invalid YAML, invalid fragments, or a
+document without an OpenAPI 3 version and `paths` object raise `ValueError`;
+file read failures raise `OSError`.
 
 ### `redirect(path, location, status_code=302)`
 

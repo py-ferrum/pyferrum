@@ -135,7 +135,10 @@ def main() -> int:
         check("GET /docs.json -> 200", status == 200)
         spec = json.loads(body)
         check("OpenAPI spec is served as JSON", spec.get("openapi") == "3.1.0")
+        check("OpenAPI root route loaded from fragment", "/" in spec.get("paths", {}))
         check("OpenAPI spec includes example route", "/users/{id}" in spec.get("paths", {}))
+        check("OpenAPI echo route loaded from fragment", "/echo" in spec.get("paths", {}))
+        check("OpenAPI fragment config is internal", "x-route-doc-files" not in spec)
         check(
             "OpenAPI response content type",
             "application/json" in hget(headers, "Content-Type"),

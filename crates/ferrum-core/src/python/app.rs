@@ -8,7 +8,7 @@ use http::Method;
 use pyo3::exceptions::{PyIOError, PyValueError};
 use pyo3::prelude::*;
 use std::net::IpAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 
@@ -24,7 +24,7 @@ fn static_handler(body: Bytes, content_type: &'static str) -> Arc<dyn Handler> {
     })
 }
 
-fn parse_openapi_yaml(yaml: &str) -> Result<Bytes, String> {
+fn parse_openapi_yaml(yaml: &str) -> Result<serde_json::Value, String> {
     let document: serde_json::Value =
         serde_yaml_ng::from_str(yaml).map_err(|error| format!("invalid OpenAPI YAML: {error}"))?;
     if !document
@@ -40,9 +40,62 @@ fn parse_openapi_yaml(yaml: &str) -> Result<Bytes, String> {
     {
         return Err("OpenAPI YAML must contain a paths object".to_string());
     }
-    serde_json::to_vec(&document)
-        .map(Bytes::from)
-        .map_err(|error| format!("cannot serialize OpenAPI document: {error}"))
+    Ok(document)
+}
+
+fn merge_openapi_fragment(
+    document: &mut serde_json::Value,
+    fragment: serde_json::Value,
+) -> Result<(), String> {
+    let paths = fragment
+        .get("paths")
+        .and_then(serde_json::Value::as_object)
+        .ok_or_else(|| "route fragment must contain a paths object".to_string())?
+        .clone();
+    let components = fragment.get("components").cloned();
+
+    let document_paths = document
+        .get_mut("paths")
+        .and_then(serde_json::Value::as_object_mut)
+        .expect("validated OpenAPI document has a paths object");
+    for (path, operations) in paths {
+        if document_paths.contains_key(&path) {
+            return Err(format!("duplicate OpenAPI path {path:?}"));
+        }
+        document_paths.insert(path, operations);
+    }
+
+    if let Some(components) = components {
+        let components = components
+            .as_object()
+            .ok_or_else(|| "route fragment components must be an object".to_string())?;
+        let document_components = document
+            .as_object_mut()
+            .expect("OpenAPI document must be an object")
+            .entry("components")
+            .or_insert_with(|| serde_json::json!({}))
+            .as_object_mut()
+            .ok_or_else(|| "OpenAPI components must be an object".to_string())?;
+        for (section, entries) in components {
+            let entries = entries.as_object().ok_or_else(|| {
+                format!("route fragment component section {section:?} must be an object")
+            })?;
+            let document_entries = document_components
+                .entry(section)
+                .or_insert_with(|| serde_json::json!({}))
+                .as_object_mut()
+                .ok_or_else(|| {
+                    format!("OpenAPI component section {section:?} must be an object")
+                })?;
+            for (name, value) in entries {
+                if document_entries.contains_key(name) {
+                    return Err(format!("duplicate OpenAPI component {section}.{name}"));
+                }
+                document_entries.insert(name.clone(), value.clone());
+            }
+        }
+    }
+    Ok(())
 }
 
 // ===========================================================================
@@ -139,12 +192,66 @@ impl PyApp {
     }
 
     fn _register_openapi_docs(&mut self, spec_file: &str) -> PyResult<()> {
-        let yaml = std::fs::read_to_string(spec_file).map_err(|error| {
+        let spec_path = Path::new(spec_file);
+        let yaml = std::fs::read_to_string(spec_path).map_err(|error| {
             PyIOError::new_err(format!(
                 "cannot read OpenAPI YAML file {spec_file:?}: {error}"
             ))
         })?;
-        let spec = parse_openapi_yaml(&yaml).map_err(PyValueError::new_err)?;
+        let mut document = parse_openapi_yaml(&yaml).map_err(PyValueError::new_err)?;
+        let fragment_files = match document
+            .as_object_mut()
+            .expect("validated OpenAPI document must be an object")
+            .remove("x-route-doc-files")
+        {
+            None => Vec::new(),
+            Some(serde_json::Value::Array(files)) => files,
+            Some(_) => {
+                return Err(PyValueError::new_err(
+                    "x-route-doc-files must be an array of relative YAML file paths",
+                ))
+            }
+        };
+        let base_dir = spec_path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        for file in fragment_files {
+            let file = file.as_str().ok_or_else(|| {
+                PyValueError::new_err("x-route-doc-files entries must be strings")
+            })?;
+            let relative_path = Path::new(file);
+            if relative_path.is_absolute() {
+                return Err(PyValueError::new_err(
+                    "x-route-doc-files entries must be relative to the OpenAPI file",
+                ));
+            }
+            let fragment_path = base_dir.join(relative_path);
+            let fragment_yaml = std::fs::read_to_string(&fragment_path).map_err(|error| {
+                PyIOError::new_err(format!(
+                    "cannot read OpenAPI route fragment {:?}: {error}",
+                    fragment_path
+                ))
+            })?;
+            let fragment: serde_json::Value =
+                serde_yaml_ng::from_str(&fragment_yaml).map_err(|error| {
+                    PyValueError::new_err(format!(
+                        "invalid OpenAPI route fragment {:?}: {error}",
+                        fragment_path
+                    ))
+                })?;
+            merge_openapi_fragment(&mut document, fragment).map_err(|error| {
+                PyValueError::new_err(format!(
+                    "invalid OpenAPI route fragment {:?}: {error}",
+                    fragment_path
+                ))
+            })?;
+        }
+        let spec = serde_json::to_vec(&document)
+            .map(Bytes::from)
+            .map_err(|error| {
+                PyValueError::new_err(format!("cannot serialize OpenAPI document: {error}"))
+            })?;
         let routes = [
             ("/docs.json", spec, "application/json; charset=utf-8"),
             (
@@ -400,7 +507,7 @@ impl PyApp {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_openapi_yaml;
+    use super::{merge_openapi_fragment, parse_openapi_yaml};
 
     #[test]
     fn parses_openapi_yaml_into_json() {
@@ -419,12 +526,58 @@ paths:
 "#,
         )
         .unwrap();
-        let parsed: serde_json::Value = serde_json::from_slice(&spec).unwrap();
-        assert_eq!(parsed["openapi"], "3.1.0");
+        assert_eq!(spec["openapi"], "3.1.0");
         assert_eq!(
-            parsed["paths"]["/health"]["get"]["responses"]["200"]["description"],
+            spec["paths"]["/health"]["get"]["responses"]["200"]["description"],
             "Healthy"
         );
+    }
+
+    #[test]
+    fn merges_route_fragment_paths_and_components() {
+        let mut document =
+            parse_openapi_yaml("openapi: 3.1.0\ninfo: {title: Example, version: 1}\npaths: {}\n")
+                .unwrap();
+        let fragment: serde_json::Value = serde_yaml_ng::from_str(
+            r#"
+paths:
+  /health:
+    get:
+      responses:
+        "200":
+          description: Healthy
+components:
+  schemas:
+    Health:
+      type: object
+"#,
+        )
+        .unwrap();
+
+        merge_openapi_fragment(&mut document, fragment).unwrap();
+
+        assert_eq!(
+            document["paths"]["/health"]["get"]["responses"]["200"]["description"],
+            "Healthy"
+        );
+        assert_eq!(
+            document["components"]["schemas"]["Health"]["type"],
+            "object"
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_or_duplicate_route_fragments() {
+        let mut document =
+            parse_openapi_yaml("openapi: 3.1.0\ninfo: {title: Example, version: 1}\npaths: {}\n")
+                .unwrap();
+        let missing_paths: serde_json::Value = serde_yaml_ng::from_str("components: {}").unwrap();
+        assert!(merge_openapi_fragment(&mut document, missing_paths).is_err());
+
+        let duplicate_path: serde_json::Value =
+            serde_yaml_ng::from_str("paths:\n  /health: {}\n").unwrap();
+        merge_openapi_fragment(&mut document, duplicate_path.clone()).unwrap();
+        assert!(merge_openapi_fragment(&mut document, duplicate_path).is_err());
     }
 
     #[test]
