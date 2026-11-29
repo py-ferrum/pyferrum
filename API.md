@@ -1,6 +1,6 @@
 # pyferrum API reference
 
-This document describes the public Python API in pyferrum 1.2.0. It covers
+This document describes the public Python API in pyferrum 1.3.0. It covers
 application setup, route registration, requests and responses, server options,
 and the command-line runner. For architecture and execution order, see
 [ARCHITECTURE.md](ARCHITECTURE.md). For a runnable app, see
@@ -14,7 +14,7 @@ and the command-line runner. For architecture and execution order, see
 from pyferrum import Ferrum
 
 app = Ferrum(
-    server_name: str = "pyferrum/1.2.0",
+    server_name: str = "pyferrum/1.3.0",
     max_python_in_flight: int = 100,
 )
 ```

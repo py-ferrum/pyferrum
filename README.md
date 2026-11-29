@@ -209,7 +209,7 @@ claims in this README.
 
 ## Current limitations
 
-The 1.2.0 API release does not imply feature parity with larger frameworks.
+The 1.3.0 API release does not imply feature parity with larger frameworks.
 In particular, pyferrum does not currently include:
 
 - ASGI/WSGI hosting or compatibility adapters.
