@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "pyferrum"
-version = "1.3.0"
+version = "1.3.1"
 description = "A Rust-core Python web framework. Hot paths in Rust, business logic in Python."
 readme = "README.md"
 license = { text = "MIT" }
@@ -82,6 +82,8 @@ strip = true
 # Include the licenses and README in the sdist.
 include = [
     { path = "LICENSE-MIT", format = "sdist" },
+    { path = "python/pyferrum/*.pyi", format = "sdist" },
+    { path = "python/pyferrum/*.pyi", format = "wheel" },
     { path = "CHANGELOG.md", format = "sdist" },
     { path = "ARCHITECTURE.md", format = "sdist" },
     { path = "API.md", format = "sdist" },

@@ -4,6 +4,29 @@ Notable changes are recorded here. This project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and the
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
+## [1.3.1] - 2026-11-30
+
+### Added
+
+- Moved JSON, text, HTML, XML, CSV, file, redirect, and event-source response
+  construction into the native Rust extension.
+- Added a native `ServerSentEvent` implementation with Rust-side field and wire
+  format validation.
+- Added public `.pyi` stubs for the package and native extension, including
+  IDE-visible function signatures for all response helpers.
+
+### Changed
+
+- Response helpers are now direct aliases to Rust `Response` constructors rather
+  than Python wrapper functions.
+- SSE string and `ServerSentEvent` yields are formatted and validated by the
+  native streaming response implementation.
+
+### Packaging
+
+- Python package, Rust workspace, core crate, and bundled SDK version set to
+  `1.3.1`.
+
 ## [1.3.0] - 2026-11-30
 
 ### Added

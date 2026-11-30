@@ -9,22 +9,14 @@ serialization — lives in Rust. Python is reduced to a thin decorator shell
 plus the user's business logic.
 """
 
-import csv
-import io
-import mimetypes
 import os
 import signal
 import subprocess
 import sys
 import time
-from collections.abc import AsyncIterable, Callable, Iterable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import (
-    Any,
-    TypeVar,
-)
-from urllib.parse import quote
+from typing import Any, TypeVar
 
 try:
     import tomllib
@@ -37,6 +29,7 @@ from ._pyferrum_core import (
     Request,
     Response,
     ResponseContext,
+    ServerSentEvent,
     StreamingResponse,
     _Ferrum,
 )
@@ -65,158 +58,15 @@ __all__ = [
 F = TypeVar("F", bound=Callable[..., Any])
 
 
-def JsonResponse(
-    data: Any,
-    status_code: int = 200,
-    headers: dict[str, str] | None = None,
-) -> Response:
-    """Build a 200 JSON response from any JSON-serializable Python object.
-
-    Uses the native `Response.json` staticmethod, which serializes JSON-compatible
-    Python containers with Rust `serde_json`.
-    """
-    return Response.json(data, status_code=status_code, headers=headers)
-
-
-def TextResponse(
-    text: str,
-    status_code: int = 200,
-    headers: dict[str, str] | None = None,
-) -> Response:
-    """Build a 200 `text/plain; charset=utf-8` response."""
-    return Response.text(text, status_code=status_code, headers=headers)
-
-
-def HtmlResponse(
-    html: str, status_code: int = 200, headers: dict[str, str] | None = None
-) -> Response:
-    """Return UTF-8 HTML. The caller is responsible for escaping untrusted content."""
-    return Response(html.encode("utf-8"), status_code, "text/html; charset=utf-8", headers)
-
-
-def XmlResponse(
-    xml: str, status_code: int = 200, headers: dict[str, str] | None = None
-) -> Response:
-    """Return an already serialized UTF-8 XML document."""
-    return Response(xml.encode("utf-8"), status_code, "application/xml; charset=utf-8", headers)
-
-
-def CsvResponse(
-    rows: Iterable[Iterable[Any]],
-    status_code: int = 200,
-    headers: dict[str, str] | None = None,
-) -> Response:
-    """Serialize rows as UTF-8 CSV using the standard CSV quoting rules."""
-    output = io.StringIO(newline="")
-    csv.writer(output).writerows(rows)
-    return Response(
-        output.getvalue().encode("utf-8"), status_code, "text/csv; charset=utf-8", headers
-    )
-
-
-def _set_header(headers: dict[str, str] | None, name: str, value: str) -> dict[str, str]:
-    result = {key: item for key, item in (headers or {}).items() if key.lower() != name.lower()}
-    result[name] = value
-    return result
-
-
-def FileResponse(
-    path: str | Path,
-    filename: str | None = None,
-    content_type: str | None = None,
-    status_code: int = 200,
-    headers: dict[str, str] | None = None,
-) -> Response:
-    """Read a file into memory and return it as an attachment."""
-    file_path = Path(path)
-    download_name = file_path.name if filename is None else filename
-    if (
-        not download_name
-        or download_name in (".", "..")
-        or any(char in "/\\" or ord(char) < 32 or ord(char) == 127 for char in download_name)
-    ):
-        raise ValueError(
-            "filename must be a non-empty filename without path separators or controls"
-        )
-    fallback = download_name.encode("ascii", "replace").decode("ascii").replace('"', '\\"')
-    disposition = f"attachment; filename=\"{fallback}\"; filename*=UTF-8''" + quote(
-        download_name, safe=""
-    )
-    media_type = (
-        content_type
-        if content_type is not None
-        else mimetypes.guess_type(file_path.name)[0] or "application/octet-stream"
-    )
-    return Response(
-        file_path.read_bytes(),
-        status_code,
-        media_type,
-        _set_header(headers, "Content-Disposition", disposition),
-    )
-
-
-def RedirectResponse(
-    location: str, status_code: int = 302, headers: dict[str, str] | None = None
-) -> Response:
-    """Return a redirect to a caller-supplied location."""
-    if status_code not in (301, 302, 303, 307, 308):
-        raise ValueError("redirect status must be 301, 302, 303, 307, or 308")
-    if not location or any(ord(char) < 32 or ord(char) == 127 for char in location):
-        raise ValueError("redirect location must be non-empty and contain no control characters")
-    return Response(
-        b"", status_code, "text/plain; charset=utf-8", _set_header(headers, "Location", location)
-    )
-
-
-@dataclass(frozen=True)
-class ServerSentEvent:
-    """An SSE event; data may contain multiple lines."""
-
-    data: str
-    event: str | None = None
-    id: str | None = None
-    retry: int | None = None
-
-    def encode(self) -> str:
-        fields = []
-        for name, value in (("event", self.event), ("id", self.id)):
-            if value is not None:
-                if any(char in value for char in "\r\n\0"):
-                    raise ValueError(f"SSE {name} must not contain CR, LF, or NUL")
-                fields.append(f"{name}: {value}")
-        if self.retry is not None:
-            if isinstance(self.retry, bool) or not isinstance(self.retry, int) or self.retry < 0:
-                raise ValueError("SSE retry must be a non-negative integer")
-            fields.append(f"retry: {self.retry}")
-        data = self.data.replace("\r\n", "\n").replace("\r", "\n")
-        fields.extend(f"data: {line}" for line in data.split("\n"))
-        return "\n".join(fields) + "\n\n"
-
-
-def EventSourceResponse(
-    source: AsyncIterable[str | ServerSentEvent],
-    status_code: int = 200,
-    headers: dict[str, str] | None = None,
-) -> StreamingResponse:
-    """Stream strings or ServerSentEvent instances using the SSE wire format."""
-
-    async def events():
-        async for event in source:
-            if isinstance(event, str):
-                event = ServerSentEvent(event)
-            if not isinstance(event, ServerSentEvent):
-                raise TypeError("SSE events must be strings or ServerSentEvent instances")
-            yield event.encode()
-
-    response_headers = dict(headers or {})
-    if not any(name.lower() == "cache-control" for name in response_headers):
-        response_headers["Cache-Control"] = "no-cache"
-    return StreamingResponse(
-        events(),
-        status_code=status_code,
-        content_type="text/event-stream; charset=utf-8",
-        headers=response_headers,
-    )
+# Native convenience response assignments
+JsonResponse = Response.json
+TextResponse = Response.text
+HtmlResponse = Response.html
+XmlResponse = Response.xml
+CsvResponse = Response.csv
+FileResponse = Response.file
+RedirectResponse = Response.redirect
+EventSourceResponse = Response.event_source
 
 
 # ---------------------------------------------------------------------------
@@ -261,7 +111,7 @@ class Ferrum(_Ferrum):
 
     Args:
         server_name: Value of the HTTP Server header. An empty string disables it.
-            Defaults to ``"pyferrum/1.3.0"``.
+            Defaults to ``"pyferrum/1.3.1"``.
         max_python_in_flight: Maximum concurrent Python handler invocations
             per application instance. Must be positive; excess requests receive
             HTTP 503. Defaults to 100.
@@ -292,7 +142,7 @@ class Ferrum(_Ferrum):
     """
 
     def __init__(
-        self, server_name: str = "pyferrum/1.3.0", max_python_in_flight: int = 100
+        self, server_name: str = "pyferrum/1.3.1", max_python_in_flight: int = 100
     ) -> None:
         del server_name, max_python_in_flight
         self._auth_configured = False
