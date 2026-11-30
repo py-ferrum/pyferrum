@@ -11,10 +11,14 @@ from pathlib import Path
 
 from pyferrum import (
     CsvResponse,
+    EventSourceResponse,
     FileResponse,
     HtmlResponse,
+    JsonResponse,
     RedirectResponse,
+    Response,
     ServerSentEvent,
+    TextResponse,
     XmlResponse,
 )
 
@@ -22,6 +26,41 @@ from tests.test_e2e import ROOT, pick_port, wait_for
 
 
 class ResponseHelperTests(unittest.TestCase):
+    def test_native_response_aliases_use_native_constructors(self):
+        json_response = JsonResponse({"ok": True})
+        text_response = TextResponse(
+            "hello",
+            status_code=202,
+            headers={"X-Test": "yes"},
+        )
+        self.assertIs(json_response.__class__, Response)
+        self.assertIs(text_response.__class__, Response)
+        self.assertEqual(text_response.status_code, 202)
+        self.assertEqual(text_response.content_type, "text/plain; charset=utf-8")
+        self.assertEqual(text_response.headers["X-Test"], "yes")
+        self.assertEqual(bytes(text_response.body), b"hello")
+
+        self.assertIs(JsonResponse, Response.json)
+        self.assertIs(TextResponse, Response.text)
+        self.assertIs(HtmlResponse, Response.html)
+        self.assertIs(XmlResponse, Response.xml)
+        self.assertIs(CsvResponse, Response.csv)
+        self.assertIs(FileResponse, Response.file)
+        self.assertIs(RedirectResponse, Response.redirect)
+        self.assertIs(EventSourceResponse, Response.event_source)
+
+    def test_json_response_alias_uses_native_constructor(self):
+        response = JsonResponse(
+            {"hello": "world"},
+            status_code=201,
+            headers={"X-Test": "yes"},
+        )
+        self.assertIsInstance(response, Response)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.content_type, "application/json; charset=utf-8")
+        self.assertEqual(response.headers["X-Test"], "yes")
+        self.assertEqual(bytes(response.body), b'{\n  "hello": "world"\n}')
+
     def test_text_formats_and_csv_escaping(self):
         html = HtmlResponse("<h1>café</h1>", status_code=201, headers={"X-Test": "yes"})
         self.assertEqual(bytes(html.body), "<h1>café</h1>".encode())

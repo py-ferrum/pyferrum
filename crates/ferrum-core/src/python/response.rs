@@ -6,11 +6,38 @@ use bytes::Bytes;
 use futures_util::stream::unfold;
 use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use http_body_util::StreamBody;
-use pyo3::exceptions::{PyStopAsyncIteration, PyValueError};
+use pyo3::exceptions::{PyStopAsyncIteration, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyBool, PyDict};
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
+
+fn set_header(headers: &mut HashMap<String, String>, name: &str, value: &str) {
+    headers.retain(|key, _| !key.eq_ignore_ascii_case(name));
+    headers.insert(name.to_string(), value.to_string());
+}
+
+fn percent_encode_utf8(value: &str) -> String {
+    let mut encoded = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
+fn encode_sse_text(text: &str) -> String {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut fields = Vec::new();
+    for line in text.split('\n') {
+        fields.push(format!("data: {line}"));
+    }
+    format!("{}\n\n", fields.join("\n"))
+}
 
 // ===========================================================================
 // Python-visible Response
@@ -75,6 +102,187 @@ impl PyResponse {
             headers: headers.unwrap_or_default(),
             body: text.as_bytes().to_vec(),
             content_type: "text/plain; charset=utf-8".to_string(),
+        }
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (html, status_code=200, headers=None))]
+    fn html(html: &str, status_code: u16, headers: Option<HashMap<String, String>>) -> Self {
+        PyResponse {
+            status_code,
+            headers: headers.unwrap_or_default(),
+            body: html.as_bytes().to_vec(),
+            content_type: "text/html; charset=utf-8".to_string(),
+        }
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (xml, status_code=200, headers=None))]
+    fn xml(xml: &str, status_code: u16, headers: Option<HashMap<String, String>>) -> Self {
+        PyResponse {
+            status_code,
+            headers: headers.unwrap_or_default(),
+            body: xml.as_bytes().to_vec(),
+            content_type: "application/xml; charset=utf-8".to_string(),
+        }
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (rows, status_code=200, headers=None))]
+    fn csv(
+        rows: &Bound<'_, PyAny>,
+        status_code: u16,
+        headers: Option<HashMap<String, String>>,
+    ) -> PyResult<Self> {
+        let mut writer = csv::WriterBuilder::new()
+            .has_headers(false)
+            .flexible(true)
+            .terminator(csv::Terminator::CRLF)
+            .from_writer(Vec::new());
+        for row in rows.try_iter()? {
+            let row = row?;
+            let mut record = Vec::<String>::new();
+            for value in row.try_iter()? {
+                let value = value?;
+                let text = if value.is_none() {
+                    String::new()
+                } else {
+                    value.str()?.to_str()?.to_string()
+                };
+                record.push(text);
+            }
+            writer
+                .write_record(record)
+                .map_err(|error| PyValueError::new_err(format!("cannot serialize CSV: {error}")))?;
+        }
+        let body = writer
+            .into_inner()
+            .map_err(|error| PyValueError::new_err(format!("cannot serialize CSV: {error}")))?;
+        Ok(PyResponse {
+            status_code,
+            headers: headers.unwrap_or_default(),
+            body,
+            content_type: "text/csv; charset=utf-8".to_string(),
+        })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (path, filename=None, content_type=None, status_code=200, headers=None))]
+    fn file(
+        py: Python<'_>,
+        path: &Bound<'_, PyAny>,
+        filename: Option<String>,
+        content_type: Option<String>,
+        status_code: u16,
+        headers: Option<HashMap<String, String>>,
+    ) -> PyResult<Self> {
+        let os = py.import("os")?;
+        let fspath = os.call_method1("fspath", (path,))?;
+        let path = fspath.extract::<String>()?;
+        let file_path = Path::new(&path);
+        let download_name = match filename {
+            Some(name) => name,
+            None => file_path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default()
+                .to_string(),
+        };
+        if download_name.is_empty()
+            || download_name == "."
+            || download_name == ".."
+            || download_name.chars().any(|character| {
+                character == '/' || character == '\\' || character < ' ' || character == '\u{7f}'
+            })
+        {
+            return Err(PyValueError::new_err(
+                "filename must be a non-empty filename without path separators or controls",
+            ));
+        }
+        let fallback = download_name
+            .chars()
+            .map(|character| {
+                if character.is_ascii() {
+                    if character == '"' {
+                        "\\\"".to_string()
+                    } else {
+                        character.to_string()
+                    }
+                } else {
+                    "?".to_string()
+                }
+            })
+            .collect::<String>();
+        let encoded_name = percent_encode_utf8(&download_name);
+        let disposition =
+            format!("attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded_name}");
+        let media_type = content_type.unwrap_or_else(|| {
+            mime_guess::from_path(file_path)
+                .first_or_octet_stream()
+                .essence_str()
+                .to_string()
+        });
+        let body = std::fs::read(file_path).map_err(PyErr::from)?;
+        let mut response_headers = headers.unwrap_or_default();
+        set_header(&mut response_headers, "Content-Disposition", &disposition);
+        Ok(PyResponse {
+            status_code,
+            headers: response_headers,
+            body,
+            content_type: media_type,
+        })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (location, status_code=302, headers=None))]
+    fn redirect(
+        location: &str,
+        status_code: u16,
+        headers: Option<HashMap<String, String>>,
+    ) -> PyResult<Self> {
+        if !matches!(status_code, 301 | 302 | 303 | 307 | 308) {
+            return Err(PyValueError::new_err(
+                "redirect status must be 301, 302, 303, 307, or 308",
+            ));
+        }
+        if location.is_empty()
+            || location
+                .chars()
+                .any(|character| character < ' ' || character == '\u{7f}')
+        {
+            return Err(PyValueError::new_err(
+                "redirect location must be non-empty and contain no control characters",
+            ));
+        }
+        let mut response_headers = headers.unwrap_or_default();
+        set_header(&mut response_headers, "Location", location);
+        Ok(PyResponse {
+            status_code,
+            headers: response_headers,
+            body: Vec::new(),
+            content_type: "text/plain; charset=utf-8".to_string(),
+        })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (source, status_code=200, headers=None))]
+    fn event_source(
+        source: Py<PyAny>,
+        status_code: u16,
+        headers: Option<HashMap<String, String>>,
+    ) -> PyStreamingResponse {
+        let mut response_headers = headers.unwrap_or_default();
+        if !response_headers
+            .keys()
+            .any(|name| name.eq_ignore_ascii_case("cache-control"))
+        {
+            response_headers.insert("Cache-Control".to_string(), "no-cache".to_string());
+        }
+        PyStreamingResponse {
+            source,
+            status_code,
+            headers: response_headers,
+            content_type: "text/event-stream; charset=utf-8".to_string(),
         }
     }
 
@@ -217,6 +425,93 @@ impl PyResponseContext {
     }
 }
 
+#[pyclass(name = "ServerSentEvent")]
+pub struct PyServerSentEvent {
+    data: String,
+    event: Option<String>,
+    id: Option<String>,
+    retry: Option<Py<PyAny>>,
+}
+
+#[pymethods]
+impl PyServerSentEvent {
+    #[new]
+    #[pyo3(signature = (data, event=None, id=None, retry=None))]
+    fn new(
+        py: Python<'_>,
+        data: String,
+        event: Option<String>,
+        id: Option<String>,
+        retry: Option<Py<PyAny>>,
+    ) -> Self {
+        Self {
+            data,
+            event,
+            id,
+            retry: retry.map(|value| value.clone_ref(py)),
+        }
+    }
+
+    #[getter]
+    fn data(&self) -> &str {
+        &self.data
+    }
+
+    #[getter]
+    fn event(&self) -> Option<&str> {
+        self.event.as_deref()
+    }
+
+    #[getter]
+    fn id(&self) -> Option<&str> {
+        self.id.as_deref()
+    }
+
+    #[getter]
+    fn retry(&self, py: Python<'_>) -> Option<Py<PyAny>> {
+        self.retry.as_ref().map(|value| value.clone_ref(py))
+    }
+
+    fn encode(&self, py: Python<'_>) -> PyResult<String> {
+        let mut fields = Vec::new();
+        for (name, value) in [("event", self.event.as_deref()), ("id", self.id.as_deref())] {
+            if let Some(value) = value {
+                if value
+                    .chars()
+                    .any(|character| character == '\r' || character == '\n' || character == '\0')
+                {
+                    return Err(PyValueError::new_err(format!(
+                        "SSE {name} must not contain CR, LF, or NUL"
+                    )));
+                }
+                fields.push(format!("{name}: {value}"));
+            }
+        }
+        if let Some(retry) = &self.retry {
+            let retry = retry.bind(py);
+            if retry.is_instance_of::<PyBool>() {
+                return Err(PyValueError::new_err(
+                    "SSE retry must be a non-negative integer",
+                ));
+            }
+            let retry: i64 = retry
+                .extract()
+                .map_err(|_| PyValueError::new_err("SSE retry must be a non-negative integer"))?;
+            if retry < 0 {
+                return Err(PyValueError::new_err(
+                    "SSE retry must be a non-negative integer",
+                ));
+            }
+            fields.push(format!("retry: {retry}"));
+        }
+        let data = self.data.replace("\r\n", "\n").replace('\r', "\n");
+        for line in data.split('\n') {
+            fields.push(format!("data: {line}"));
+        }
+        Ok(format!("{}\n\n", fields.join("\n")))
+    }
+}
+
 #[pyclass(name = "StreamingResponse", subclass)]
 pub struct PyStreamingResponse {
     source: Py<PyAny>,
@@ -264,6 +559,7 @@ pub(super) fn pyobj_to_response(
         let status = http::StatusCode::from_u16(borrowed.status_code)
             .map_err(|e| PyValueError::new_err(format!("invalid response status: {e}")))?;
         let source = borrowed.source.clone_ref(py);
+        let is_event_source = borrowed.content_type == "text/event-stream; charset=utf-8";
         let (sender, receiver) = tokio::sync::mpsc::channel::<
             Result<hyper::body::Frame<Bytes>, crate::response::BodyError>,
         >(8);
@@ -283,11 +579,28 @@ pub(super) fn pyobj_to_response(
                         Err(error) if error.is_instance_of::<PyStopAsyncIteration>(py) => break,
                         Err(error) => return Err(error),
                     };
-                    let bytes = if let Ok(bytes) = chunk.bind(py).extract::<Vec<u8>>() {
+                    let bound_chunk = chunk.bind(py);
+                    let bytes = if let Ok(event) = bound_chunk.extract::<Py<PyServerSentEvent>>() {
+                        Bytes::from(event.borrow(py).encode(py)?.into_bytes())
+                    } else if let Ok(bytes) = bound_chunk.extract::<Vec<u8>>() {
+                        if is_event_source {
+                            return Err(PyTypeError::new_err(
+                                "SSE events must be strings or ServerSentEvent instances",
+                            ));
+                        }
                         Bytes::from(bytes)
-                    } else if let Ok(text) = chunk.bind(py).extract::<String>() {
-                        Bytes::from(text)
+                    } else if let Ok(text) = bound_chunk.extract::<String>() {
+                        if is_event_source {
+                            Bytes::from(encode_sse_text(&text).into_bytes())
+                        } else {
+                            Bytes::from(text)
+                        }
                     } else {
+                        if is_event_source {
+                            return Err(PyTypeError::new_err(
+                                "SSE events must be strings or ServerSentEvent instances",
+                            ));
+                        }
                         return Err(PyValueError::new_err("stream chunks must be bytes or str"));
                     };
                     if sender
