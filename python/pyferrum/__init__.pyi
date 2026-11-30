@@ -9,8 +9,8 @@ from ._pyferrum_core import (
     ResponseContext,
     ServerSentEvent,
     StreamingResponse,
-    _Ferrum,
     __version__,
+    _Ferrum,
 )
 
 __all__ = [
