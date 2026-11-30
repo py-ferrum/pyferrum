@@ -141,7 +141,7 @@ class ResponseContext:
 class _Ferrum:
     def __init__(
         self,
-        server_name: str = "pyferrum/1.3.0",
+        server_name: str = "pyferrum/1.3.1",
         max_python_in_flight: int = 100,
     ) -> None: ...
     def route_count(self) -> int: ...
